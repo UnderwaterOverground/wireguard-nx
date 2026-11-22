@@ -44,6 +44,7 @@ namespace {
             WgnxCtlStatus status = {};
             char last_error[192] = {};
             char conf_name[WGNX_CTL_CONF_NAME_MAX] = {};
+            char public_key[WGNX_CTL_KEY_MAX] = {};
             WgnxPeerInfo peers[WGNX_CTL_MAX_PEERS] = {};
             u32 peer_count = 0;  // configured, which can be more than fit in peers
         };
@@ -107,6 +108,8 @@ namespace {
             }
             if (s.status_ok) GetString(2, s.last_error, sizeof s.last_error);
             if (s.status_ok) GetString(5, s.conf_name, sizeof s.conf_name);
+            // An older sysmodule doesn't have it: then "".
+            if (s.status_ok) GetString(7, s.public_key, sizeof s.public_key);
             if (s.status_ok) {
                 u32 n = 0;
                 const Result rc = Call([&] {
@@ -458,6 +461,7 @@ namespace {
 
     char g_last_error[192] = {};
     char g_conf_name[WGNX_CTL_CONF_NAME_MAX] = {};
+    char g_public_key[WGNX_CTL_KEY_MAX] = {};
     WgnxPeerInfo g_peers[WGNX_CTL_MAX_PEERS] = {};
     u32 g_peer_count = 0;  // configured; the first (up to WGNX_CTL_MAX_PEERS) are in g_peers
     u32 g_peers_shown = 0;  // how many are in g_peers
@@ -524,6 +528,7 @@ namespace {
         std::sort(g_by_name, g_by_name + g_peers_shown, [](u8 a, u8 b) { return std::strcmp(g_peers[a].name, g_peers[b].name) < 0; });
         std::snprintf(g_last_error, sizeof g_last_error, "%s", s.last_error);
         std::snprintf(g_conf_name, sizeof g_conf_name, "%s", s.conf_name);
+        std::snprintf(g_public_key, sizeof g_public_key, "%s", s.public_key);
         if (ctl::g_set_conf_done) FinishSetConf();
     }
 
@@ -619,9 +624,53 @@ namespace {
             std::snprintf(out, cap, "Resolving...");
         } else if (!p.endpoint_port) {
             std::snprintf(out, cap, "Waiting for it");
+        } else if (p.handshakes_unanswered >= 2) {
+            std::snprintf(out, cap, "No answer (%u tries)", p.handshakes_unanswered);
         } else {
             std::snprintf(out, cap, "No handshake");
         }
+    }
+
+    // A private address (10/8, 172.16/12, 192.168/16, 169.254/16): only
+    // reachable from the network it's on.
+    bool IsPrivate(const u8 *ip) {
+        return ip[0] == 10 || (ip[0] == 172 && (ip[1] & 0xF0) == 16) || (ip[0] == 192 && ip[1] == 168) || (ip[0] == 169 && ip[1] == 254);
+    }
+
+    // A peer's endpoint is a private address, and the console isn't on a
+    // network that holds it (it's away from home): it can't be reached.
+    // False while the console's network is unknown.
+    bool EndpointUnreachable(const WgnxPeerInfo &p) {
+        if (!p.endpoint_port || !IsPrivate(p.endpoint_ip) || g_status.lan_prefix == 0) return false;
+        u32 ep = 0, lan = 0;
+        for (int i = 0; i < 4; i++) {
+            ep = ep << 8 | p.endpoint_ip[i];
+            lan = lan << 8 | g_status.lan_ipv4[i];
+        }
+        const u32 mask = g_status.lan_prefix >= 32 ? ~0u : ~(~0u >> g_status.lan_prefix);
+        return (ep & mask) != (lan & mask);
+    }
+
+    // While no peer has answered: why the first one hasn't, when that can
+    // be told, in a sentence for DrawTwoLines. `key`: also show our key.
+    bool NoAnswerHint(char *out, size_t cap, bool *key) {
+        *key = false;
+        for (u32 i = 0; i < g_peers_shown; i++) {
+            const WgnxPeerInfo &p = g_peers[i];
+            if (p.last_handshake_s != UINT32_MAX) continue;
+            char ep[24];
+            std::snprintf(ep, sizeof ep, "%u.%u.%u.%u", p.endpoint_ip[0], p.endpoint_ip[1], p.endpoint_ip[2], p.endpoint_ip[3]);
+            if (EndpointUnreachable(p)) {
+                std::snprintf(out, cap, "Endpoint %s only works at home. Use a public address or DDNS name.", ep);
+                return true;
+            }
+            if (p.endpoint_port && p.handshakes_unanswered >= 2) {
+                std::snprintf(out, cap, "No answer from %s:%u. Is the port forwarded? Does the server list this key?", ep, p.endpoint_port);
+                *key = g_public_key[0] != 0;
+                return true;
+            }
+        }
+        return false;
     }
 
     // Green: a session; yellow: had one; grey: never.
@@ -755,6 +804,22 @@ namespace {
         }
         r->drawString(line, false, x + 20, ly, 17, r->a(Grey));
         ly += 28;
+        // A failed Endpoint lookup says it all; then why no peer answers.
+        char hint[160];
+        bool with_key = false;
+        if (g_status.state == WGNX_CTL_CONNECTING && std::strncmp(g_last_error, "Couldn't look up", 16) != 0 && NoAnswerHint(hint, sizeof hint, &with_key)) {
+            DrawTwoLines(r, hint, x + 20, ly, 15, White, 46);
+            if (with_key) {
+                char key[WGNX_CTL_KEY_MAX + 4];
+                Fit(r, g_public_key, 15, w - 40, key, sizeof key);
+                r->drawString(key, false, x + 20, ly + 40, 15, r->a(White));
+            }
+            return;
+        }
+        if (g_status.state == WGNX_CTL_CONNECTING && std::strncmp(g_last_error, "Couldn't look up", 16) == 0) {
+            DrawTwoLines(r, g_last_error, x + 20, ly, 15, White, 46);
+            return;
+        }
         if (g_last_error[0] && g_status.state != WGNX_CTL_CONNECTED && g_status.state != WGNX_CTL_PAUSED) {
             char error[sizeof g_last_error + 16];
             std::snprintf(error, sizeof error, "Last error: %s", g_last_error);
@@ -856,7 +921,10 @@ namespace {
         line("Address", v, White);
         if (p->endpoint_port) {
             std::snprintf(v, sizeof v, "%u.%u.%u.%u:%u%s", p->endpoint_ip[0], p->endpoint_ip[1], p->endpoint_ip[2], p->endpoint_ip[3], p->endpoint_port,
-                          (p->flags & WGNX_PEER_ROAMED) ? " (moved)" : (p->flags & WGNX_PEER_ENDPOINT_NAME) ? " (by name)" : "");
+                          EndpointUnreachable(*p)           ? " (home only)"
+                          : (p->flags & WGNX_PEER_ROAMED)   ? " (moved)"
+                          : (p->flags & WGNX_PEER_ENDPOINT_NAME) ? " (by name)"
+                                                            : "");
         } else if (p->flags & WGNX_PEER_RESOLVING) {
             std::snprintf(v, sizeof v, "resolving its name...");
         } else {
@@ -1122,13 +1190,51 @@ namespace {
             u32 m_frames = 0;
     };
 
+    // This Switch's public key, big enough to compare with the server's
+    // peer list a character at a time.
+    void DrawKey(tsl::gfx::Renderer *r, s32 x, s32 y, s32 w, s32 h) {
+        if (!g_public_key[0]) {
+            r->drawString("No .conf is loaded, so there's no key yet.", false, x + 20, y + 30, 17, r->a(Grey));
+            return;
+        }
+        char half[24];
+        std::snprintf(half, sizeof half, "%.22s", g_public_key);
+        r->drawString(half, false, x + 20, y + 35, 20, r->a(White));
+        std::snprintf(half, sizeof half, "%s", g_public_key + std::min<size_t>(22, std::strlen(g_public_key)));
+        r->drawString(half, false, x + 20, y + 62, 20, r->a(White));
+        r->drawString("Your WireGuard server must list this key", false, x + 20, y + 105, 15, r->a(Grey));
+        r->drawString("as the Switch's peer (its PublicKey).", false, x + 20, y + 127, 15, r->a(Grey));
+        r->drawString("Servers that made the .conf for you already do.", false, x + 20, y + 149, 15, r->a(Grey));
+        r->drawString("If not, the Switch's handshakes go unanswered.", false, x + 20, y + 171, 15, r->a(Grey));
+    }
+
+    class KeyGui : public tsl::Gui {
+        public:
+            tsl::elm::Element *createUI() override {
+                auto *frame = new tsl::elm::OverlayFrame("WireGuard", "This Switch's public key");
+                auto *list = new tsl::elm::List();
+                list->addItem(new Drawer(DrawKey), 200);
+                frame->setContent(list);
+                return frame;
+            }
+
+            void update() override {
+                if (++m_frames % 30 != 0) return;
+                Poll();
+                Refresh();
+            }
+
+        private:
+            u32 m_frames = 0;
+    };
+
     class MainGui : public tsl::Gui {
         public:
             tsl::elm::Element *createUI() override {
                 Refresh();
                 auto *frame = new tsl::elm::OverlayFrame("WireGuard", "wireguard-nx " APP_VERSION);
                 auto *list = new tsl::elm::List();
-                list->addItem(new Drawer(DrawStatus), 135);
+                list->addItem(new Drawer(DrawStatus), 155);
                 if (!g_status_ok) ReadWhyNotRunning();
 
                 m_toggle = new tsl::elm::ToggleListItem("WireGuard", !(g_status_ok && g_status.state == WGNX_CTL_PAUSED));
@@ -1155,6 +1261,15 @@ namespace {
                     return true;
                 });
                 list->addItem(m_conf);
+
+                // What the server must list for the Switch.
+                auto *key = new tsl::elm::ListItem("Public key");
+                key->setClickListener([](u64 keys) {
+                    if (!(keys & HidNpadButton_A)) return false;
+                    tsl::changeTo<KeyGui>();
+                    return true;
+                });
+                list->addItem(key);
 
                 // Stop or start the sysmodule itself (not its boot setting).
                 m_power = new tsl::elm::ListItem(PowerLabel());

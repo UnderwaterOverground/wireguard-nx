@@ -100,6 +100,8 @@ struct Peer {
     last_resolve: Option<Instant>,
     rx_bytes: u64,
     tx_bytes: u64,
+    /// Handshake initiations sent since its last authenticated packet.
+    handshakes_unanswered: u32,
     no_endpoint_logged: bool,
     /// Handshake MACs and the peer's cookie, for AmneziaWG framing.
     macs: awg::PeerMacs,
@@ -119,6 +121,9 @@ pub struct PeerInfo {
     pub last_rx: Option<Duration>,
     pub rx_bytes: u64,
     pub tx_bytes: u64,
+    /// Handshake initiations sent since it last answered: a server that
+    /// never answers (wrong port, or it doesn't know our key) counts up.
+    pub handshakes_unanswered: u32,
     /// A handshake within [`SESSION_FRESH`].
     pub session: bool,
     /// `Endpoint` is a host name ...
@@ -147,6 +152,8 @@ pub struct Engine {
     /// AmneziaWG framing, when the .conf asks for it.
     awg: Option<awg::Params>,
     my_macs: awg::MyMacs,
+    /// Our public key (from the configured private key).
+    public_key: [u8; 32],
     io: VecDeque<Io>,
     events: VecDeque<Event>,
     now: Instant,
@@ -181,6 +188,7 @@ impl Engine {
             peers: Vec::new(),
             awg: None,
             my_macs: awg::MyMacs::new(&crate::crypto::x25519_public(&placeholder)),
+            public_key: [0; 32],
             io: VecDeque::new(),
             events: VecDeque::new(),
             now,
@@ -230,13 +238,15 @@ impl Engine {
                 last_resolve: None,
                 rx_bytes: 0,
                 tx_bytes: 0,
+                handshakes_unanswered: 0,
                 no_endpoint_logged: false,
                 macs: awg::PeerMacs::new(&p.public_key),
             });
         }
         self.wg = wg;
         self.peers = peers;
-        self.my_macs = awg::MyMacs::new(&crate::crypto::x25519_public(&cfg.interface.private_key));
+        self.public_key = crate::crypto::x25519_public(&cfg.interface.private_key);
+        self.my_macs = awg::MyMacs::new(&self.public_key);
         let awg_params = cfg.interface.awg;
         // S4 bytes ride on every transport message: with no MTU set, make
         // room for them, as the default 1420 does for WireGuard's own 60.
@@ -288,6 +298,11 @@ impl Engine {
 
     pub fn is_configured(&self) -> bool {
         self.configured
+    }
+
+    /// Our public key, the one a server lists for us, once configured.
+    pub fn public_key(&self) -> Option<[u8; 32]> {
+        self.configured.then_some(self.public_key)
     }
 
     pub fn poll_io(&mut self) -> Option<Io> {
@@ -363,6 +378,7 @@ impl Engine {
                 last_rx: ago(p.last_rx),
                 rx_bytes: p.rx_bytes,
                 tx_bytes: p.tx_bytes,
+                handshakes_unanswered: p.handshakes_unanswered,
                 session: p.last_handshake.is_some_and(|t| now.saturating_duration_since(t) < SESSION_FRESH),
                 endpoint_name: matches!(p.endpoint_conf, Some((EndpointHost::Name(_), _))),
                 resolving: matches!(p.endpoint_conf, Some((EndpointHost::Name(_), _))) && p.endpoint.is_none(),
@@ -527,6 +543,9 @@ impl Engine {
         let unix_secs = (self.wall.1 + now.saturating_duration_since(self.wall.0)).as_secs() as u32;
         for p in pkts {
             let wire = p.as_ref();
+            if wire.first() == Some(&1) {
+                peer.handshakes_unanswered = peer.handshakes_unanswered.saturating_add(1);
+            }
             let data = match &self.awg {
                 None => wire.to_vec(),
                 Some(awg) => {
@@ -641,6 +660,7 @@ impl Engine {
             let p = &mut self.peers[i];
             p.last_rx = Some(now);
             p.unanswered_since = None;
+            p.handshakes_unanswered = 0;
             p.rx_bytes += data.len() as u64;
             if p.endpoint != Some(src) {
                 log::info!("{}: now at {src}", p.name);
@@ -902,6 +922,32 @@ mod tests {
         let info = &p.a.peers_info()[0];
         assert!(info.rx_bytes > 0 && info.tx_bytes > 0);
         assert_eq!(info.last_handshake, Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn public_key_is_ours_once_configured() {
+        let now = Instant::from_nanos(1_000_000_000);
+        let mut e = Engine::new(now, Duration::from_secs(1_700_000_000));
+        assert_eq!(e.public_key(), None);
+        e.reload(conf(A_PRIV, "10.7.0.2/24", alloc::vec![]), now);
+        assert_eq!(e.public_key(), Some(crate::crypto::x25519_public(&A_PRIV)));
+    }
+
+    #[test]
+    fn unanswered_handshakes_are_counted_until_the_server_answers() {
+        let mut p = Pair::client_server();
+        // The server never answers (wrong port, or our key isn't on it).
+        p.drop_b_to_a = true;
+        p.shuttle();
+        p.advance(Duration::from_secs(12));
+        let n = p.a.peers_info()[0].handshakes_unanswered;
+        assert!(n >= 3, "initial + retries every 5 s: {n}");
+        assert!(!p.a.peers_info()[0].session);
+        // Then it does.
+        p.drop_b_to_a = false;
+        p.advance(Duration::from_secs(6));
+        assert!(p.a.peers_info()[0].session);
+        assert_eq!(p.a.peers_info()[0].handshakes_unanswered, 0);
     }
 
     #[test]

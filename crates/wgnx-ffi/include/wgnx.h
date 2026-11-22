@@ -122,6 +122,9 @@ WgnxEngine *wgnx_engine_new(uint64_t now_ns, uint64_t unix_secs);
 bool wgnx_engine_reload(WgnxEngine *e, const WgnxConfig *cfg, uint64_t now_ns, char *err, size_t err_cap);
 void wgnx_engine_free(WgnxEngine *e);
 bool wgnx_engine_configured(WgnxEngine *e);
+// Our public key (the one the server lists for us) into out[32], once
+// configured. False before.
+bool wgnx_engine_public_key(WgnxEngine *e, uint8_t out[32]);
 bool wgnx_engine_poll_io(WgnxEngine *e, WgnxIo *out);
 bool wgnx_engine_poll_event(WgnxEngine *e, WgnxEvent *out);
 // A datagram arrived on the engine's UDP socket.
@@ -166,7 +169,10 @@ typedef struct {
     uint64_t rx_bytes;          // wire bytes (like `wg show ... transfer`)
     uint64_t tx_bytes;
     uint32_t allowed_ips;       // prefix count
-    uint32_t reserved;
+    // Handshake initiations sent since its last authenticated packet: a
+    // server that never answers (port not forwarded, or it doesn't have our
+    // public key) counts up, one every 5 s.
+    uint32_t handshakes_unanswered;
 } WgnxPeerInfo;                 // 80 bytes
 #ifdef __cplusplus
 static_assert(sizeof(WgnxPeerInfo) == 80, "WgnxPeerInfo layout");

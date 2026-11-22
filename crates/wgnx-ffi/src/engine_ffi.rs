@@ -94,7 +94,7 @@ pub struct WgnxPeerInfo {
     pub rx_bytes: u64,
     pub tx_bytes: u64,
     pub allowed_ips: u32,
-    pub reserved: u32,
+    pub handshakes_unanswered: u32,
 }
 
 const _: () = assert!(core::mem::size_of::<WgnxPeerInfo>() == 80);
@@ -253,6 +253,14 @@ pub unsafe extern "C" fn wgnx_engine_mtu(e: *mut WgnxEngine) -> u16 {
     (*e).engine.mtu() as u16
 }
 
+/// Our public key into out (32 bytes), once configured.
+#[no_mangle]
+pub unsafe extern "C" fn wgnx_engine_public_key(e: *mut WgnxEngine, out: *mut u8) -> bool {
+    let Some(key) = (*e).engine.public_key() else { return false };
+    core::ptr::copy_nonoverlapping(key.as_ptr(), out, 32);
+    true
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn wgnx_engine_configured(e: *mut WgnxEngine) -> bool {
     (*e).engine.is_configured()
@@ -336,7 +344,7 @@ pub unsafe extern "C" fn wgnx_engine_peers(e: *mut WgnxEngine, out: *mut WgnxPee
                 | (p.psk as u32 * WGNX_PEER_PSK)
                 | (p.default_route as u32 * WGNX_PEER_DEFAULT_ROUTE),
             allowed_ips: p.allowed_ips as u32,
-            reserved: 0,
+            handshakes_unanswered: p.handshakes_unanswered,
         };
         for (dst, src) in o.name.iter_mut().zip(p.name.bytes().take(31)) {
             *dst = src as c_char;

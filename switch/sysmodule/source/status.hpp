@@ -33,10 +33,18 @@ namespace ams::status {
     void EngineStep(const char *what);
     // Whether the console has an internet connection (engine thread).
     void SetOffline(bool offline);
+    // The console's own network (ip in network order), 0 if none.
+    void SetLocalNet(u32 ip, u32 prefix_len);
+    // An Endpoint's host name couldn't be looked up: the overlay says so
+    // until a lookup works (or another error replaces it).
+    void SetLookupFailed(const char *host);
+    void LookupWorked();
 
     // A .conf was applied (name, peer count): CONNECTING until a handshake.
     // Or it failed: the error is kept for the overlay, with a toast.
     void SetConf(const char *name, u32 peers);
+    // Our public key (32 bytes) for the overlay, with each SetConf.
+    void SetPublicKey(const u8 *key);
     void SetConfError(const char *name, const char *error);
     // No .conf to load: `message` says what to do (shown as it is).
     void SetConfMissing(const char *message);
@@ -49,6 +57,7 @@ namespace ams::status {
     WgnxCtlStatus Get();
     size_t GetLastError(char *out, size_t cap);
     size_t GetConfName(char *out, size_t cap);
+    size_t GetPublicKey(char *out, size_t cap);
     // Up to max of them into out; returns how many there are.
     size_t GetPeers(WgnxPeerInfo *out, size_t max);
 

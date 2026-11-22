@@ -532,6 +532,7 @@ namespace ams {
             if (ip) Log("%s, local address %s/%u", what, inet_ntoa(in_addr{ip}), len);
             else Log("%s: offline", what);
             ::wgnx::VSock::SetLocalNet(ntohl(ip), len);
+            status::SetLocalNet(ip, ip ? len : 0);
         }
 
         // The network clock if synced, else the user clock.
@@ -759,8 +760,10 @@ namespace ams {
             size_t n_routes = 0, n_own = 0;
             WgnxPrefix own[::wgnx::VSock::MaxOwnAddrs];
             u32 peers = 0;
+            static u8 public_key[32];
             auto load = [&](WgnxEngine *e) {
                 if (!wgnx_engine_reload(e, &wc, wgnx_driver_now_ns(), err, sizeof err)) return false;
+                if (!wgnx_engine_public_key(e, public_key)) std::memset(public_key, 0, sizeof public_key);
                 n_routes = wgnx_engine_routes(e, routes, ::wgnx::VSock::MaxRoutes);
                 n_own = std::min(wgnx_engine_addresses(e, own, ::wgnx::VSock::MaxOwnAddrs), ::wgnx::VSock::MaxOwnAddrs);
                 static WgnxPeerInfo info[WGNX_CTL_MAX_PEERS];
@@ -778,12 +781,16 @@ namespace ams {
             ::wgnx::VSock::SetOwnAddrs(own, n_own);
             util::SNPrintf(g_conf_name, sizeof g_conf_name, "%s", name);
             status::SetConf(name, peers);
+            status::SetPublicKey(public_key);
             WgnxPrefix addr[1];
             const bool have_addr = wgnx_engine_addresses(engine, addr, 1) > 0 && addr[0].family == 4;
             u32 addr_be = 0;
             if (have_addr) std::memcpy(&addr_be, addr[0].ip, 4);
             Log("config: %s: %u peer(s), address %s, tunnel routes %zu%s", name, peers, have_addr ? inet_ntoa(in_addr{addr_be}) : "(none)",
                 n_routes, n_routes > ::wgnx::VSock::MaxRoutes ? " (only the first 64 are used)" : "");
+            char key[WGNX_CTL_KEY_MAX];
+            status::GetPublicKey(key, sizeof key);
+            Log("config: this Switch's public key is %s (the server must list it as a peer)", key);
             StartUdpLog();
             return WGNX_CTL_CONF_OK;
         }
@@ -835,8 +842,10 @@ namespace ams {
             Timed("endpoint lookup", [&] { ok = ResolveViaDns(r.host, &ip) == 0; });
             if (!ok) {
                 Log("endpoint: %s: lookup failed (errno %d)", r.host, errno);
+                status::SetLookupFailed(r.host);
                 return;
             }
+            status::LookupWorked();
             std::scoped_lock lk(g_resolve_mutex);
             if (g_resolve_done_n == static_cast<int>(util::size(g_resolve_done))) return;
             g_resolve_done_ip[g_resolve_done_n] = ip;

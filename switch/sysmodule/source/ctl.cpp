@@ -13,7 +13,8 @@
     AMS_SF_METHOD_INFO(C, H, 3, Result, Stop,         (sf::Out<u32> out_code, sf::Out<u32> out_detail),       (out_code, out_detail))  \
     AMS_SF_METHOD_INFO(C, H, 4, Result, GetPeers,     (const sf::OutBuffer &peers, sf::Out<u32> out_count),   (peers, out_count))      \
     AMS_SF_METHOD_INFO(C, H, 5, Result, GetConfName,  (const sf::OutBuffer &name, sf::Out<u32> out_len),      (name, out_len))         \
-    AMS_SF_METHOD_INFO(C, H, 6, Result, SetConf,      (const sf::InBuffer &name, sf::Out<u32> out_code),      (name, out_code))
+    AMS_SF_METHOD_INFO(C, H, 6, Result, SetConf,      (const sf::InBuffer &name, sf::Out<u32> out_code),      (name, out_code))          \
+    AMS_SF_METHOD_INFO(C, H, 7, Result, GetPublicKey, (const sf::OutBuffer &key, sf::Out<u32> out_len),       (key, out_len))
 
 AMS_SF_DEFINE_INTERFACE(ams::ctl, ICtl, WGNX_CTL_INTERFACE_INFO, 0x7767636C)
 
@@ -59,6 +60,12 @@ namespace ams::ctl {
 
             Result GetConfName(const sf::OutBuffer &name, sf::Out<u32> out_len) {
                 const size_t n = status::GetConfName(reinterpret_cast<char *>(name.GetPointer()), name.GetSize());
+                out_len.SetValue(static_cast<u32>(n));
+                R_SUCCEED();
+            }
+
+            Result GetPublicKey(const sf::OutBuffer &key, sf::Out<u32> out_len) {
+                const size_t n = status::GetPublicKey(reinterpret_cast<char *>(key.GetPointer()), key.GetSize());
                 out_len.SetValue(static_cast<u32>(n));
                 R_SUCCEED();
             }

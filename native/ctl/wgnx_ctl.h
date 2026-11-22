@@ -17,6 +17,9 @@
 //          name ("wg0.conf"), "" if none could be loaded.
 //   cmd 6  SetConf(in buffer name)    -> u32 WGNX_CTL_CONF_*: loads another
 //          .conf from config/wireguard-nx and makes it the default.
+//   cmd 7  GetPublicKey(out buffer)   -> u32 length: this Switch's public key
+//          in base64 (44 characters, what the server lists for it), "" if
+//          no .conf is loaded.
 #pragma once
 #include <stdint.h>
 
@@ -30,6 +33,8 @@
 #define WGNX_CTL_LOW_SYSTEM_FREE_KB 512
 // Longest .conf file name (with ".conf"), including the NUL.
 #define WGNX_CTL_CONF_NAME_MAX 64
+// A base64 WireGuard key and its NUL.
+#define WGNX_CTL_KEY_MAX 45
 
 enum {
     WGNX_CTL_STARTING = 0,    // waiting for the network / starting up
@@ -74,7 +79,12 @@ typedef struct {
     // a second), 0 below 3 s or while paused or asleep: anything more means
     // it's stuck.
     uint32_t engine_stalled_s;
-    uint32_t reserved[7];
+    // The console's own network (Wi-Fi or LAN), 0.0.0.0/0 if offline or
+    // unknown: an Endpoint at a private address outside it can't be reached.
+    uint8_t lan_ipv4[4];
+    uint8_t lan_prefix;
+    uint8_t reserved8[3];
+    uint32_t reserved[5];
 } WgnxCtlStatus;
 
 #ifdef __cplusplus

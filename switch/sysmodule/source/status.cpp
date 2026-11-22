@@ -32,6 +32,9 @@ namespace ams::status {
         constinit WgnxCtlStatus g_status = {};
         constinit char g_last_error[192] = {};
         constinit char g_conf_name[WGNX_CTL_CONF_NAME_MAX] = {};
+        constinit char g_public_key[WGNX_CTL_KEY_MAX] = {};
+        // g_last_error is a failed Endpoint lookup (cleared when one works).
+        constinit bool g_lookup_error = false;
         constinit WgnxPeerInfo g_peers[WGNX_CTL_MAX_PEERS] = {};
         constinit size_t g_peer_count = 0;  // in g_peers
         constinit size_t g_peer_total = 0;  // configured, including any that didn't fit
@@ -130,14 +133,32 @@ namespace ams::status {
         g_status.peers_up = 0;
         g_status.flags &= ~static_cast<u32>(WGNX_CTL_FLAG_CONF_ERROR | WGNX_CTL_FLAG_CONF_MISSING);
         g_last_error[0] = 0;
+        g_lookup_error = false;
         g_handshaken = false;
         g_peer_count = g_peer_total = 0;
         if (g_runtime && !g_paused && g_status.state != WGNX_CTL_STOPPING) g_status.state = WGNX_CTL_CONNECTING;
     }
 
+    void SetPublicKey(const u8 *key) {
+        static constexpr char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        char out[WGNX_CTL_KEY_MAX];
+        size_t n = 0;
+        for (size_t i = 0; i < 32; i += 3) {
+            const u32 v = (u32{key[i]} << 16) | (i + 1 < 32 ? u32{key[i + 1]} << 8 : 0) | (i + 2 < 32 ? u32{key[i + 2]} : 0);
+            out[n++] = B64[v >> 18 & 63];
+            out[n++] = B64[v >> 12 & 63];
+            out[n++] = i + 1 < 32 ? B64[v >> 6 & 63] : '=';
+            out[n++] = i + 2 < 32 ? B64[v & 63] : '=';
+        }
+        out[n] = 0;
+        std::scoped_lock lk(g_mutex);
+        std::memcpy(g_public_key, out, sizeof g_public_key);
+    }
+
     void SetConfError(const char *name, const char *error) {
         {
             std::scoped_lock lk(g_mutex);
+            g_lookup_error = false;
             g_status.flags |= WGNX_CTL_FLAG_CONF_ERROR;
             g_status.flags &= ~static_cast<u32>(WGNX_CTL_FLAG_CONF_MISSING);
             char msg[192];
@@ -153,6 +174,7 @@ namespace ams::status {
     void SetConfMissing(const char *message) {
         {
             std::scoped_lock lk(g_mutex);
+            g_lookup_error = false;
             g_status.flags |= WGNX_CTL_FLAG_CONF_ERROR | WGNX_CTL_FLAG_CONF_MISSING;
             CopySafe(g_last_error, sizeof g_last_error, message);
         }
@@ -183,6 +205,7 @@ namespace ams::status {
                 g_status.peers = ev.value;
                 break;
             case WGNX_EVENT_ERROR:
+                g_lookup_error = false;
                 CopySafe(g_last_error, sizeof g_last_error, ev.text);
                 break;
             default:
@@ -266,6 +289,34 @@ namespace ams::status {
         std::scoped_lock lk(g_mutex);
         if (offline) g_status.flags |= WGNX_CTL_FLAG_OFFLINE;
         else g_status.flags &= ~static_cast<u32>(WGNX_CTL_FLAG_OFFLINE);
+    }
+
+    void SetLocalNet(u32 ip, u32 prefix_len) {
+        std::scoped_lock lk(g_mutex);
+        std::memcpy(g_status.lan_ipv4, &ip, 4);
+        g_status.lan_prefix = ip ? static_cast<u8>(std::min<u32>(prefix_len, 32)) : 0;
+    }
+
+    void SetLookupFailed(const char *host) {
+        std::scoped_lock lk(g_mutex);
+        // A config error says more; keep it.
+        if (g_status.flags & WGNX_CTL_FLAG_CONF_ERROR) return;
+        char msg[192];
+        util::SNPrintf(msg, sizeof msg, "Couldn't look up %s, the Endpoint's name.", host);
+        CopySafe(g_last_error, sizeof g_last_error, msg);
+        g_lookup_error = true;
+    }
+
+    void LookupWorked() {
+        std::scoped_lock lk(g_mutex);
+        if (!g_lookup_error) return;
+        g_lookup_error = false;
+        g_last_error[0] = 0;
+    }
+
+    size_t GetPublicKey(char *out, size_t cap) {
+        std::scoped_lock lk(g_mutex);
+        return static_cast<size_t>(util::SNPrintf(out, cap, "%s", g_public_key));
     }
 
     size_t GetLastError(char *out, size_t cap) {
