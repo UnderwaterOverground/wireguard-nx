@@ -29,21 +29,66 @@ card, adding them to the folders already there:
 | `atmosphere/contents/4200000000005747/` | The sysmodule. `flags/boot2.flag` makes it start at boot. |
 | `switch/.overlays/wireguard-nx.ovl` | The overlay: status, peers, a pause switch, config picker, stop and start |
 | `config/wireguard-nx/config.ini.example` | Settings template (optional; see below) |
-| `config/wireguard-nx/<name>.conf` | Your tunnel configuration, from your server (see below) |
 
-Then restart the console.
+Then restart the console, and add your configuration (below).
+
+## Adding your configuration
+
+The Switch needs the config file your WireGuard server makes for it (see
+[the configuration file](#the-configuration-file)). There are two ways to
+get it there.
+
+### Over Wi-Fi (Add config)
+
+1. With the Switch on your home Wi-Fi, open the overlay and select
+   **Add config**. It shows a QR code and an address such as
+   `http://192.168.1.20/k7f3q2ab`.
+2. Scan the code with your phone, or open the address in a browser on a
+   computer on the same network.
+3. Paste the config, or choose the file, and select **Send to Switch**.
+   Any of these work:
+   - a `.conf` file, or its text;
+   - the `.zip` some servers give you (Unraid's download, say): the page
+     takes the `.conf` out of it;
+   - an Amnezia `vpn://` key: the page unpacks it.
+4. The Switch checks it with the same rules as at boot. If it doesn't load,
+   the page says which line is wrong. If it does, it's saved in
+   `config/wireguard-nx` (under the name you give, or `wg0.conf`; an
+   existing file is never replaced) and used straight away.
+
+The page closes once a config is saved, after 10 minutes, when you leave
+**Add config** in the overlay, or when the Switch sleeps. Its address
+has a random code that changes each time, and only devices on the Switch's
+own network can open it. The config travels over your home network
+unencrypted, as it would with FTP; the Switch-made key below avoids even
+that.
+
+**Keys made on the Switch.** For a server that wants the Switch's public
+key rather than giving you a file (pfSense, plain `wg`), open **Does your
+server ask for the Switch's public key instead?** on the page. It shows a
+public key from a key pair the Switch made; give that to your server. Then
+write the rest of the config (**Fill in a template** starts one), with no
+`PrivateKey` line, and send it: the Switch puts in its own private key.
+The pair is kept in `config/wireguard-nx/new-key` until a config uses it,
+so you can close the page and come back.
+
+### On the SD card
+
+Save the file in `config/wireguard-nx` on the SD card. Any name ending
+`.conf` works. Then restart the console.
 
 ## The configuration file
 
 wireguard-nx reads the same `[Interface]` / `[Peer]` file as `wg-quick` and
 every WireGuard app. Your server makes one when you add a peer for the
-Switch; save it in `config/wireguard-nx` on the SD card. Any name ending
-`.conf` works; with several, pick one under **Config** in the overlay.
+Switch; [add it](#adding-your-configuration) with **Add config** or on the
+SD card. With several, pick one under **Config** in the overlay.
 
 The `PrivateKey` line is the Switch's private key. Your server makes it
 along with the matching public key when you add the peer, keeps the public
-one, and puts the private one in the file it gives you. Copy the file as it
-is; there's nothing to make on the Switch.
+one, and puts the private one in the file it gives you. Use the file as it
+is. (A server that wants the Switch's public key instead gets one the
+Switch makes: see [keys made on the Switch](#over-wi-fi-add-config).)
 
 ```ini
 [Interface]
@@ -78,21 +123,133 @@ PersistentKeepalive = 25
 
 ### On common servers
 
-- **Unraid (VPN Manager):** Settings → VPN Manager, add a peer with
-  "Remote access to LAN" (so the Switch reaches your network), Apply, then
-  download its config or scan nothing: copy the text from "Peer
-  configuration". Set the tunnel active.
-- **wg-easy:** add a client, download its `.conf`.
-- **UniFi, Fritz!Box, MikroTik, OPNsense (Peer generator):** each has a
-  WireGuard page where you add a peer and download or copy its
-  configuration.
-- **pfSense, Linux with `wg`:** these want the Switch's public key, so make
-  the keys yourself (below).
+In every case: the Endpoint must be your home's public address or a DDNS
+name, with the server's UDP port forwarded to it, for the Switch to connect
+away from home. Most servers' configs leave out `PersistentKeepalive`; add
+`PersistentKeepalive = 25` under `[Peer]` (the overlay's **Add config**
+page takes the edited text).
+
+<details>
+<summary><b>Unraid (VPN Manager)</b></summary>
+
+1. **Settings → VPN Manager**. Set **Local endpoint** on the tunnel to your
+   DDNS name (it defaults to your current public address, which changes
+   on most home connections).
+2. **Add Peer**, give it a name, **Generate Keypair**, and set **Peer type
+   of access** to **Remote access to LAN**, so the Switch reaches your home
+   network. **Apply**.
+3. Click the eye icon (**View Peer Config**) next to the peer. Copy the text,
+   or use **Download**: that gives a `.zip`, which **Add config** takes as
+   it is.
+4. Forward UDP 51820 (or your tunnel's port) on your router to the Unraid
+   server.
+</details>
+
+<details>
+<summary><b>wg-easy</b></summary>
+
+1. The **Host** you set up (v15: the first-run setup, or **Admin Panel →
+   Config → Host**; v14: `WG_HOST`) must be your public address or DDNS
+   name.
+2. **New Client**, give it a name, **Create Client**.
+3. **Download Configuration** on the client gives the `.conf`.
+   Newer versions also have **View Configuration**, with a **Copy** button.
+4. Its configs send everything through the server (`AllowedIPs =
+   0.0.0.0/0, ::/0`) and have no keepalive: add `PersistentKeepalive = 25`.
+</details>
+
+<details>
+<summary><b>UniFi gateways</b></summary>
+
+1. **Settings → VPN → VPN Server**, create a **WireGuard** server.
+2. **Add Client**, name it, download its configuration file, and then
+   select **Add** (otherwise the server never learns about it).
+3. If your gateway's WAN address isn't your public one, or you use DDNS,
+   set the server's alternate address so the config's Endpoint is right.
+</details>
+
+<details>
+<summary><b>OPNsense</b></summary>
+
+1. On your WireGuard instance, set **Endpoint** (in its Peer generator
+   section) to your public address or DDNS name and port.
+2. **VPN → WireGuard → Peer generator**: pick the instance, name the
+   peer, and copy the text from the **Config** box *before* saving: in
+   older versions it can't be shown again.
+3. Allow the Switch's traffic with a firewall rule on the WireGuard
+   interface, and UDP to the WireGuard port on WAN.
+</details>
+
+<details>
+<summary><b>Fritz!Box</b></summary>
+
+1. You need a MyFRITZ! account (**Internet → MyFRITZ! Account**).
+2. **Internet → Permit Access → VPN (WireGuard)** → **Add WireGuard
+   Connection** → **Connect a single device**, name it, and confirm on the
+   box if asked.
+3. **Download Settings** gives the `.conf`. Its Endpoint is your
+   `myfritz.net` name. Its `AllowedIPs` usually sends everything through
+   the Fritz!Box; that works, or narrow it to your home network.
+</details>
+
+<details>
+<summary><b>MikroTik (RouterOS 7)</b></summary>
+
+1. Add the peer with `private-key=auto` and set its `client-address` and
+   `client-endpoint` (your public address or DDNS name: without it, the
+   config has no Endpoint).
+2. `/interface/wireguard/peers/show-client-config` prints the config;
+   copy the text.
+</details>
+
+<details>
+<summary><b>pfSense</b></summary>
+
+pfSense doesn't make configs for its peers: use the Switch's own key.
+
+1. Open **Add config** in the overlay and the page on your phone, then
+   **Does your server ask for the Switch's public key instead?**, and copy
+   the key.
+2. **VPN → WireGuard → Peers → Add Peer**: your tunnel, **Dynamic
+   Endpoint**, **Public Key** = the Switch's key, **Allowed IPs** = the
+   Switch's tunnel address (e.g. `10.6.210.2/32`). Save and apply.
+3. Back on the page, **Fill in a template** and complete it: the Switch's
+   `Address`, the tunnel's **public** key as `PublicKey`, your public
+   address and port as `Endpoint`, and in `AllowedIPs` what the Switch
+   should reach. Send it.
+4. pfSense needs firewall rules too: UDP to the WireGuard port on WAN, and
+   a rule on the WireGuard interface.
+</details>
+
+<details>
+<summary><b>Amnezia app (AmneziaWG)</b></summary>
+
+1. **Share → Share VPN Access**, the **Connection** tab, protocol
+   **AmneziaWG**.
+2. Either share it as a `vpn://` key and paste that into **Add config**,
+   or pick **AmneziaWG native format** and use the file or its text.
+</details>
+
+<details>
+<summary><b>Linux with <code>wg</code> or <code>awg</code></b></summary>
+
+Use the Switch's own key, as for pfSense: copy its public key from the
+**Add config** page, then on the server:
+
+```sh
+wg set wg0 peer <the Switch's public key> allowed-ips 10.0.0.2/32
+wg-quick save wg0   # keep it after a restart
+```
+
+(`awg` and `awg-quick` for AmneziaWG.) Then fill in the template on the
+page and send it.
+</details>
 
 ### Making the keys yourself
 
-Some servers only take the Switch's public key. Make a key pair on any
-computer, then write the Switch's file from the example above:
+The simplest way is to let the Switch make them: see
+[keys made on the Switch](#over-wi-fi-add-config). To make a pair on a
+computer instead, then write the Switch's file from the example above:
 
 - **With `wg`** (Linux, or macOS with `brew install wireguard-tools`):
   `wg genkey | tee switch.key | wg pubkey > switch.pub`. `switch.key` is
@@ -135,6 +292,9 @@ and anyone with it can join your network as the Switch.
     "nintendo" are never added.
   - If there's no hosts file, names stay off. wireguard-nx never creates
     one. `hosts=off` in `config.ini` turns this off.
+- **Public key:** the overlay's **Public key** page shows the key your
+  server must list for the Switch. The log names it too, each time a
+  `.conf` loads.
 - **Connected notice:** after each boot, a 5-second toast shows
   "Connected. IP: 10.x.y.z" the first time a peer handshakes. It doesn't
   appear again on wake or reconnect. Turn it off with **Connection notice**
@@ -275,20 +435,37 @@ limit.
 
 - **The overlay says "No config".**
   - There's no `.conf` to use in `config/wireguard-nx`, and the message says
-    what to do: copy one there, or, if `config.ini`'s `conf=` names a file
-    that isn't there, pick one of the others on the Config page.
+    what to do: send one with **Add config** or copy one there, or, if
+    `config.ini`'s `conf=` names a file that isn't there, pick one of the
+    others on the Config page.
   - A file saved as `wg0.conf.txt` (Windows hides the `.txt` by default) is
     renamed to `wg0.conf` at boot, so it works as it is.
 - **The overlay says "Config error".**
   - It names the `.conf` and the line it couldn't read (a key that isn't
     valid base64, a missing `PrivateKey` or `Address`, an unknown setting).
     Fix the file and restart, or pick another file on the Config page.
+- **The overlay says "Couldn't look up ..., the Endpoint's name".**
+  - The name in `Endpoint` doesn't resolve. Check its spelling, and that
+    your DDNS name is up to date. wireguard-nx tries again every 30 s.
+- **The overlay says "Endpoint ... only works at home".**
+  - The `Endpoint` is a home-network address (`192.168.x`, `10.x`,
+    `172.16.x` to `172.31.x`), and the Switch is on another network. Use
+    your public address or a DDNS name instead; it works at home too.
+- **The overlay says "No answer from ...".**
+  - The Switch has sent several handshakes and the server answered none.
+    WireGuard servers stay silent on purpose when something's wrong, so
+    it's one of: the UDP port isn't forwarded to the server (or a firewall
+    drops it), or the server doesn't list the Switch's public key (compare
+    the overlay's **Public key** page with the server's peer list), or the
+    pre-shared key differs.
+  - To rule the Switch out, import the same config into the WireGuard app
+    on a phone, turn off its Wi-Fi, and see whether it connects over mobile
+    data. Turn the phone's tunnel off again afterwards: two devices with
+    the same key knock each other off.
 - **The overlay says "Connecting..." and "No handshake yet".**
-  - The server didn't answer. Check the `Endpoint` (host name or address,
-    and port), that the port is forwarded to the server if you're away from
-    home, that the server has the Switch's public key as a peer, and the
-    pre-shared key if there is one. **Connections** shows per peer whether
-    its endpoint is resolved and when it last answered.
+  - It's still trying, or there's no reason to give yet. **Connections**
+    shows per peer whether its endpoint is resolved and how many handshakes
+    went unanswered.
   - A console whose clock is badly wrong can't handshake either (WireGuard
     checks timestamps). wireguard-nx corrects a wrong clock from the
     network; if the log says it couldn't, set the clock.

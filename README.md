@@ -16,6 +16,7 @@ No account, relay, or per-app setup. Just a standard WireGuard config.
 
 - Runs at boot and reconnects after sleep.
 - Works with homebrew launched through hbmenu, including supported home-screen forwarders.
+- Add your config from your phone: scan a QR code on the Switch, then paste the config or choose the file. No need to take out the SD card.
 - Uses regular WireGuard `.conf` files: multiple peers, pre-shared keys, hostnames and keepalives are supported.
 - [AmneziaWG](#amneziawg) configs work as they are.
 - Ultrahand overlay for connection status, peer handshakes, traffic, pause/start/stop and switching configs.
@@ -30,51 +31,93 @@ No account, relay, or per-app setup. Just a standard WireGuard config.
 
 ## Installation
 
-**1. Download** the ZIP from the [latest release](https://github.com/UnderwaterOverground/wireguard-nx/releases/latest) (**Assets**, not “Source code”).
+### 1. Download and extract the ZIP
 
-**2. Copy the files** to your Switch SD card. Power the Switch off first.
+Download the ZIP from **Assets** on the [latest release](https://github.com/UnderwaterOverground/wireguard-nx/releases/latest) page (not either of the “Source code” downloads), then extract it on your computer.
 
-- **Windows:** merge the `atmosphere`, `config` and `switch` folders from the ZIP into the SD card root.
-- **macOS:** don't drag the whole `atmosphere` folder over — Finder may replace the existing one. Copy `atmosphere/contents/4200000000005747` into `atmosphere/contents`, and `switch/.overlays/wireguard-nx.ovl` into `switch/.overlays`. Use **Cmd + Shift + .** to show hidden folders.
+### 2. Copy the files to your SD card
 
-You should end up with:
+Turn the Switch off before removing its SD card, then open the card on your computer.
+
+The **SD card root** is the first folder you see when you open the card. Your existing `atmosphere` and `switch` folders are there. All the destinations below start from it.
+
+Copy these three items from the extracted ZIP:
+
+| In the extracted ZIP | Where to put it on the SD card |
+|---|---|
+| The `4200000000005747` folder inside `atmosphere/contents` | Inside `atmosphere/contents` |
+| The `wireguard-nx.ovl` file inside `switch/.overlays` | Inside `switch/.overlays` |
+| The `wireguard-nx` folder inside `config` | Inside `config` |
+
+Create any missing destination folders first.
+
+**On macOS:** press **Cmd + Shift + .** in Finder to show the hidden `.overlays` folder. Follow the table rather than dragging the ZIP's whole `atmosphere`, `config` or `switch` folders onto the card: Finder may replace the existing folder, which would remove the rest of your setup.
+
+To check, look for these files on the card:
 
 ```text
-atmosphere/contents/4200000000005747/exefs.nsp
-switch/.overlays/wireguard-nx.ovl
+SD card
+├── atmosphere
+│   └── contents
+│       └── 4200000000005747
+│           └── exefs.nsp
+├── switch
+│   └── .overlays
+│       └── wireguard-nx.ovl
+└── config
+    └── wireguard-nx
+        └── config.ini.example
 ```
 
-**3. Add a peer** for the Switch on your WireGuard server and save the client config it gives you in `config/wireguard-nx` on the SD card. Any name ending `.conf` works. Create the folder if needed. For example:
+Put the card back in the Switch and turn it on.
 
-```ini
-[Interface]
-PrivateKey = <Switch private key>
-Address = 10.253.0.2/32
+### 3. Add the Switch on your WireGuard server
 
-[Peer]
-# Name = gaming-pc
-PublicKey = <server public key>
-AllowedIPs = 10.253.0.1/32, 192.168.1.0/24
-Endpoint = home.example.com:51820
-PersistentKeepalive = 25
-```
+On your server, add a peer (some servers call it a client) for the Switch. The server then gives you a config file for it, with the Switch's keys already in it. That file is all the Switch needs: don't change it. There are [steps for common servers](docs/SETUP.md#on-common-servers) in the setup guide.
 
-The Switch's private key comes from your server: adding a peer makes a new key pair, and the config it gives you already has the private key in it, so copy the file as it is. If your server asks for the Switch's *public* key instead (pfSense, plain `wg`), see [making the keys yourself](docs/SETUP.md#making-the-keys-yourself). Keep the file private: anyone with it can join your network as the Switch.
+While you're there, check two things:
 
-Make sure `AllowedIPs` covers the devices you want to reach. `0.0.0.0/0` routes all homebrew internet traffic through the server. `PersistentKeepalive = 25` helps keep the connection alive through NAT. The optional `# Name` comment gives the peer a name in Ultrahand and Moonlight.
+- **Endpoint** is your home's public address or a DDNS name, not an address starting `192.168.` or `10.`, so it works away from home. The server's UDP port (often 51820) must be forwarded to it.
+- **AllowedIPs** covers what the Switch should reach: the server's tunnel address, plus your home network (`192.168.1.0/24`, say) for your PC or NAS. `0.0.0.0/0` sends all homebrew internet traffic through your server too.
 
-**4. Boot the Switch.** Once Wi-Fi connects, you should get a connection notification. Open Ultrahand with **L + D-pad Down + R3**, then select **WireGuard** to see the tunnel address and how many peers are connected.
+If your server asks for the Switch's *public key* instead of giving you a file (pfSense, plain `wg`), go on to step 4: the Switch makes its keys there.
 
-If it doesn't connect, check the overlay:
+### 4. Send the config to the Switch
 
-- **No config:** no `.conf` file in `config/wireguard-nx`. (One saved as `.conf.txt` is fine: it's renamed at boot.)
-- **Config error:** the overlay shows which line failed.
-- **No handshake yet:** check the endpoint, UDP port, keys and server-side peer. If you're away from home, check port forwarding.
-- **No WireGuard menu:** check that `wireguard-nx.ovl` is in `switch/.overlays`.
+With the Switch on your home Wi-Fi, open Ultrahand with **L + D-pad Down + R3**, select **WireGuard**, then select **Add config**.
 
-More detail in the [setup and troubleshooting guide](docs/SETUP.md).
+Scan the QR code with your phone, or type the address it shows into a browser on a computer on the same Wi-Fi. On that page, paste the config or choose the file, then select **Send to Switch**. A `.zip` from your server works as it is, and so does an Amnezia `vpn://` key.
 
-**Updates:** copy the files from the newer ZIP over the old ones and restart. Your configs and settings are kept.
+The Switch checks the config, saves it in `config/wireguard-nx` on the SD card, and starts using it straight away.
+
+**Server wants the Switch's public key?** On the same page, open **Does your server ask for the Switch's public key instead?** and give your server the key shown there. Then write the rest of the config (the page has a template), leave out the `PrivateKey` line, and send it. The Switch adds its own private key, which never leaves the console.
+
+**Without Ultrahand:** save the config file in `config/wireguard-nx` on the SD card instead (any name ending `.conf`), then restart the Switch.
+
+### 5. Check it connected
+
+The overlay should show **Connected** and the Switch's tunnel address within a few seconds. From then on, you get a connection notification after each boot if you're using Ultrahand.
+
+### If it doesn't connect
+
+The overlay says what's wrong:
+
+| Message | What to check |
+|---|---|
+| **No config** | There's no config yet. Select **Add config** and send one, or copy a `.conf` file to `config/wireguard-nx`. |
+| **Config error** | The overlay names the file and the line it couldn't read. Get a fresh config from your server and send it again. |
+| **Couldn't look up** a name | The Endpoint's name doesn't exist. Check its spelling, and that your DDNS name is up to date. |
+| **Endpoint** … **only works at home** | The Endpoint is a home-network address. Use your public address or a DDNS name instead. |
+| **No answer from** an address | The server didn't reply. Check that its UDP port is forwarded to it, and that it lists the Switch's public key (shown under **Public key** in the overlay). |
+| **No WireGuard menu in Ultrahand** | Check that `wireguard-nx.ovl` is inside `switch/.overlays` on the SD card. |
+
+To rule the Switch out, import the same config into the WireGuard app on your phone, turn off Wi-Fi, and see whether it connects over mobile data. Turn the phone's tunnel off again afterwards: two devices using the same config knock each other off.
+
+There's more in the [setup and troubleshooting guide](docs/SETUP.md).
+
+### Updating
+
+Download and extract the newer ZIP, copy its files to the same places on your SD card, replacing the older ones, and restart the Switch. Your configs and settings are kept.
 
 ## Moonlight
 
@@ -97,7 +140,7 @@ Then add `gaming-pc` in Moonlight. wireguard-nx maps it to a stand-in address so
 
 ## Multiple configs
 
-Put additional `.conf` files in `config/wireguard-nx` and switch between them from Ultrahand's **Config** page. The selection is remembered after reboot.
+Send more configs with **Add config**, or put more `.conf` files in `config/wireguard-nx`, and switch between them on the overlay's **Config** page. The choice is remembered after a restart.
 
 ## AmneziaWG
 
