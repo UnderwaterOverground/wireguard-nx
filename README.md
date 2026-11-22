@@ -105,10 +105,10 @@ The overlay says what's wrong:
 | Message | What to check |
 |---|---|
 | **No config** | There's no config yet. Select **Add config** and send one, or copy a `.conf` file to `config/wireguard-nx`. |
-| **Config error** | The overlay names the file and the line it couldn't read. Get a fresh config from your server and send it again. |
-| **Couldn't look up** a name | The Endpoint's name doesn't exist. Check its spelling, and that your DDNS name is up to date. |
-| **Endpoint** … **only works at home** | The Endpoint is a home-network address. Use your public address or a DDNS name instead. |
-| **No answer from** an address | The server didn't reply. Check that its UDP port is forwarded to it, and that it lists the Switch's public key (shown under **Public key** in the overlay). |
+| **Config error** | The overlay names the file and the line it couldn't read. Get a fresh config from your server and send it with **Add config**. |
+| **Couldn't find the server** … | The name in your config's Endpoint doesn't exist. Check its spelling, and that your DDNS name is up to date. |
+| **The Endpoint** … **is a home-network address** | The Endpoint only works at home. Change it to your home's public IP or a DDNS name. |
+| **Your server** … **isn't answering** | Check that its UDP port is forwarded to it, and that it lists the Switch's public key (shown under **Public key** in the overlay). With AmneziaWG, also check that the `Jc`, `S1`, `H1`… settings match the server's: get a fresh config rather than typing them. |
 | **No WireGuard menu in Ultrahand** | Check that `wireguard-nx.ovl` is inside `switch/.overlays` on the SD card. |
 
 To rule the Switch out, import the same config into the WireGuard app on your phone, turn off Wi-Fi, and see whether it connects over mobile data. Turn the phone's tunnel off again afterwards: two devices using the same config knock each other off.

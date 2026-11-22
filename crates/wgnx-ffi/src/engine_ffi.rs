@@ -124,7 +124,7 @@ unsafe fn write_c_str(err: *mut c_char, err_cap: usize, msg: &str) {
 }
 
 /// Parses a .conf without applying it: true if it would load, else the
-/// reason ("line 12: PublicKey: not valid base64") in `err[err_cap]`.
+/// reason ("line 12: PublicKey: not a valid key") in `err[err_cap]`.
 #[no_mangle]
 pub unsafe extern "C" fn wgnx_conf_check(conf: *const c_char, len: usize, err: *mut c_char, err_cap: usize) -> bool {
     if conf.is_null() {
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn wgnx_keypair(private: *mut u8, public: *mut u8) -> bool
 }
 
 /// Parses `cfg->conf` and applies it. On failure nothing changes and the
-/// reason ("line 12: PublicKey: not valid base64") is written to
+/// reason ("line 12: PublicKey: not a valid key") is written to
 /// `err[err_cap]` (NUL-terminated; may be NULL/0).
 #[no_mangle]
 pub unsafe extern "C" fn wgnx_engine_reload(e: *mut WgnxEngine, cfg: *const WgnxConfig, now_ns: u64, err: *mut c_char, err_cap: usize) -> bool {
@@ -302,6 +302,12 @@ pub unsafe extern "C" fn wgnx_engine_public_key(e: *mut WgnxEngine, out: *mut u8
     let Some(key) = (*e).engine.public_key() else { return false };
     core::ptr::copy_nonoverlapping(key.as_ptr(), out, 32);
     true
+}
+
+/// Whether the loaded config sets AmneziaWG's obfuscation.
+#[no_mangle]
+pub unsafe extern "C" fn wgnx_engine_amnezia(e: *mut WgnxEngine) -> bool {
+    (*e).engine.amnezia()
 }
 
 #[no_mangle]

@@ -653,24 +653,35 @@ namespace {
     constexpr tsl::Color Blue{0x5, 0xA, 0xF, 0xF};
     constexpr tsl::Color Red{0xF, 0x5, 0x5, 0xF};
 
-    // Draws text over two lines at most (broken at a space, about `cols`
-    // characters each; the rest is cut with "...").
+    // Draws text over `max` lines at most (broken at a space, about `cols`
+    // characters each; the rest is cut with "..."). Returns the lines used.
+    int DrawLines(tsl::gfx::Renderer *r, const char *text, s32 x, s32 y, u32 size, tsl::Color c, size_t cols, int max) {
+        char line[96];
+        cols = std::min(cols, sizeof line - 1);
+        int n = 0;
+        while (*text && n < max) {
+            size_t cut = std::strlen(text);
+            if (n == max - 1 && cut > cols) {
+                // The last line, and the rest doesn't fit.
+                std::snprintf(line, sizeof line, "%.*s...", static_cast<int>(cols - 3), text);
+                text += cut;
+            } else {
+                if (cut > cols) {
+                    cut = cols;
+                    while (cut > 0 && text[cut] != ' ') cut--;
+                    if (cut == 0) cut = cols;
+                }
+                std::snprintf(line, sizeof line, "%.*s", static_cast<int>(cut), text);
+                text += cut + (text[cut] == ' ');
+            }
+            r->drawString(line, false, x, y + n * static_cast<s32>(size + 3), size, r->a(c));  // see DrawMessage
+            n++;
+        }
+        return n;
+    }
+
     void DrawTwoLines(tsl::gfx::Renderer *r, const char *text, s32 x, s32 y, u32 size, tsl::Color c, size_t cols) {
-        char first[96], second[96] = "";
-        size_t cut = std::strlen(text);
-        if (cut > cols) {
-            cut = cols;
-            while (cut > 0 && text[cut] != ' ') cut--;
-            if (cut == 0) cut = cols;
-        }
-        std::snprintf(first, sizeof first, "%.*s", static_cast<int>(cut), text);
-        const char *rest = text + cut + (text[cut] == ' ');
-        if (*rest) {
-            if (std::strlen(rest) > cols) std::snprintf(second, sizeof second, "%.*s...", static_cast<int>(cols - 3), rest);
-            else std::snprintf(second, sizeof second, "%s", rest);
-        }
-        if (first[0]) r->drawString(first, false, x, y, size, r->a(c));  // see DrawMessage
-        if (second[0]) r->drawString(second, false, x, y + size + 3, size, r->a(c));
+        DrawLines(r, text, x, y, size, c, cols, 2);
     }
 
     s32 TextWidth(tsl::gfx::Renderer *r, const char *text, u32 size) {
@@ -721,7 +732,7 @@ namespace {
     }
 
     // While no peer has answered: why the first one hasn't, when that can
-    // be told, in a sentence for DrawTwoLines. `key`: also show our key.
+    // be told, in up to 4 lines for DrawLines. `key`: also show our key.
     bool NoAnswerHint(char *out, size_t cap, bool *key) {
         *key = false;
         for (u32 i = 0; i < g_peers_shown; i++) {
@@ -730,11 +741,20 @@ namespace {
             char ep[24];
             std::snprintf(ep, sizeof ep, "%u.%u.%u.%u", p.endpoint_ip[0], p.endpoint_ip[1], p.endpoint_ip[2], p.endpoint_ip[3]);
             if (EndpointUnreachable(p)) {
-                std::snprintf(out, cap, "Endpoint %s only works at home. Use a public address or DDNS name.", ep);
+                std::snprintf(out, cap, "The Endpoint in your config, %s, is a home-network address: it only works at home. "
+                              "Change it to your home's public IP or DDNS name.", ep);
                 return true;
             }
             if (p.endpoint_port && p.handshakes_unanswered >= 2) {
-                std::snprintf(out, cap, "No answer from %s:%u. Is the port forwarded? Does the server list this key?", ep, p.endpoint_port);
+                // A WireGuard server ignores what it can't accept, so these
+                // all look the same from here. With AmneziaWG, settings that
+                // differ from the server's do too.
+                if (g_status.flags & WGNX_CTL_FLAG_AMNEZIA)
+                    std::snprintf(out, cap, "Your server (%s:%u) isn't answering. Check its port is forwarded, it has this "
+                                  "Switch's key, and the AmneziaWG settings (Jc, S1, H1...) match it:", ep, p.endpoint_port);
+                else
+                    std::snprintf(out, cap, "Your server (%s:%u) isn't answering. Check its port is forwarded to it, "
+                                  "and that it has this Switch's key:", ep, p.endpoint_port);
                 *key = g_public_key[0] != 0;
                 return true;
             }
@@ -840,11 +860,11 @@ namespace {
             return;
         }
         if ((g_status.flags & WGNX_CTL_FLAG_CONF_ERROR) && g_status.state != WGNX_CTL_PAUSED) {
-            // "wg0.conf: line 12: PublicKey: not valid base64"
-            DrawTwoLines(r, g_last_error[0] ? g_last_error : "The .conf didn't load.", x + 20, y + 75, 15, Grey, 46);
+            // "wg0.conf: line 12: PublicKey: not a valid key"
+            const int n = DrawLines(r, g_last_error[0] ? g_last_error : "The .conf didn't load.", x + 20, y + 75, 15, White, 46, 3);
             // A missing one's message already says what to do.
             if (!(g_status.flags & WGNX_CTL_FLAG_CONF_MISSING))
-                r->drawString("Fix it, or pick another one under Config.", false, x + 20, y + 120, 15, r->a(Grey));
+                r->drawString("Send a fresh one with Add config below.", false, x + 20, y + 75 + n * 18 + 6, 15, r->a(Grey));
             return;
         }
         if (Stalled()) {
@@ -862,33 +882,38 @@ namespace {
             r->drawString(line, false, x + 20, ly, 20, r->a(White));
             ly += 27;
         }
+        // While connecting, why it can't when that's known (it takes the
+        // place of the line below): a failed Endpoint lookup says it all;
+        // then why no peer answers.
+        if (g_status.state == WGNX_CTL_CONNECTING) {
+            static constexpr size_t LookupLen = sizeof WGNX_CTL_LOOKUP_FAILED - 1;
+            char hint[200];
+            bool with_key = false;
+            const char *why = std::strncmp(g_last_error, WGNX_CTL_LOOKUP_FAILED, LookupLen) == 0 ? g_last_error
+                            : NoAnswerHint(hint, sizeof hint, &with_key) ? hint : nullptr;
+            if (why) {
+                const int n = DrawLines(r, why, x + 20, ly, 15, White, 46, with_key ? 3 : 4);
+                if (with_key) {
+                    char key[WGNX_CTL_KEY_MAX + 4];
+                    Fit(r, g_public_key, 15, w - 40, key, sizeof key);
+                    r->drawString(key, false, x + 20, ly + n * 18 + 4, 15, r->a(Yellow));
+                }
+                return;
+            }
+        }
         if (g_status.state == WGNX_CTL_CONNECTED && g_status.peers_up == 0) {
             std::snprintf(line, sizeof line, "No peer has answered in the last 3 minutes.");
         } else if (g_status.state == WGNX_CTL_CONNECTED) {
             std::snprintf(line, sizeof line, "%u of %u peer%s up", g_status.peers_up, g_status.peers, g_status.peers == 1 ? "" : "s");
+        } else if (g_status.state == WGNX_CTL_CONNECTING && g_status.peers == 1) {
+            std::snprintf(line, sizeof line, "Trying to reach your server...");
         } else if (g_status.state == WGNX_CTL_CONNECTING) {
-            std::snprintf(line, sizeof line, g_status.peers ? "No handshake yet (%u peer%s)." : "No peers in the .conf.", g_status.peers, g_status.peers == 1 ? "" : "s");
+            std::snprintf(line, sizeof line, g_status.peers ? "Trying to reach %u peers..." : "The config has no [Peer] section.", g_status.peers);
         } else {
             std::snprintf(line, sizeof line, "%u peer%s", g_status.peers, g_status.peers == 1 ? "" : "s");
         }
         r->drawString(line, false, x + 20, ly, 17, r->a(Grey));
         ly += 28;
-        // A failed Endpoint lookup says it all; then why no peer answers.
-        char hint[160];
-        bool with_key = false;
-        if (g_status.state == WGNX_CTL_CONNECTING && std::strncmp(g_last_error, "Couldn't look up", 16) != 0 && NoAnswerHint(hint, sizeof hint, &with_key)) {
-            DrawTwoLines(r, hint, x + 20, ly, 15, White, 46);
-            if (with_key) {
-                char key[WGNX_CTL_KEY_MAX + 4];
-                Fit(r, g_public_key, 15, w - 40, key, sizeof key);
-                r->drawString(key, false, x + 20, ly + 40, 15, r->a(White));
-            }
-            return;
-        }
-        if (g_status.state == WGNX_CTL_CONNECTING && std::strncmp(g_last_error, "Couldn't look up", 16) == 0) {
-            DrawTwoLines(r, g_last_error, x + 20, ly, 15, White, 46);
-            return;
-        }
         if (g_last_error[0] && g_status.state != WGNX_CTL_CONNECTED && g_status.state != WGNX_CTL_PAUSED) {
             char error[sizeof g_last_error + 16];
             std::snprintf(error, sizeof error, "Last error: %s", g_last_error);
@@ -1295,8 +1320,7 @@ namespace {
         ty += 32;
         // The last upload that didn't load, if any.
         if (g_import_text[0]) {
-            DrawTwoLines(r, g_import_text, x + 20, ty, 15, Yellow, 46);
-            ty += 40;
+            ty += DrawLines(r, g_import_text, x + 20, ty, 15, Yellow, 46, 3) * 18 + 4;
         }
         r->drawString("Paste or upload your server's config there.", false, x + 20, ty, 15, r->a(Grey));
         r->drawString("This closes once one is saved, or after", false, x + 20, ty + 20, 15, r->a(Grey));
@@ -1352,10 +1376,10 @@ namespace {
         r->drawString(half, false, x + 20, y + 35, 20, r->a(White));
         std::snprintf(half, sizeof half, "%s", g_public_key + std::min<size_t>(22, std::strlen(g_public_key)));
         r->drawString(half, false, x + 20, y + 62, 20, r->a(White));
-        r->drawString("Your WireGuard server must list this key", false, x + 20, y + 105, 15, r->a(Grey));
-        r->drawString("as the Switch's peer (its PublicKey).", false, x + 20, y + 127, 15, r->a(Grey));
-        r->drawString("Servers that made the .conf for you already do.", false, x + 20, y + 149, 15, r->a(Grey));
-        r->drawString("If not, the Switch's handshakes go unanswered.", false, x + 20, y + 171, 15, r->a(Grey));
+        r->drawString("Your server needs this key for the Switch.", false, x + 20, y + 105, 15, r->a(Grey));
+        r->drawString("If your server made the config, it has it.", false, x + 20, y + 127, 15, r->a(Grey));
+        r->drawString("If you made the config, add this key on the", false, x + 20, y + 149, 15, r->a(Grey));
+        r->drawString("server as the Switch's PublicKey.", false, x + 20, y + 171, 15, r->a(Grey));
     }
 
     class KeyGui : public tsl::Gui {

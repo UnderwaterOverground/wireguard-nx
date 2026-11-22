@@ -43,8 +43,9 @@ namespace ams::status {
     // A .conf was applied (name, peer count): CONNECTING until a handshake.
     // Or it failed: the error is kept for the overlay, with a toast.
     void SetConf(const char *name, u32 peers);
-    // Our public key (32 bytes) for the overlay, with each SetConf.
-    void SetPublicKey(const u8 *key);
+    // Our public key (32 bytes) for the overlay, and whether the config
+    // sets AmneziaWG's obfuscation, with each SetConf.
+    void SetPublicKey(const u8 *key, bool amnezia);
     void SetConfError(const char *name, const char *error);
     // No .conf to load: `message` says what to do (shown as it is).
     void SetConfMissing(const char *message);

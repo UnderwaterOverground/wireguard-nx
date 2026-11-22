@@ -305,6 +305,12 @@ impl Engine {
         self.configured.then_some(self.public_key)
     }
 
+    /// Whether the config sets AmneziaWG's obfuscation: a server whose
+    /// settings differ ignores our handshakes, like one without our key.
+    pub fn amnezia(&self) -> bool {
+        self.configured && self.awg.is_some()
+    }
+
     pub fn poll_io(&mut self) -> Option<Io> {
         self.io.pop_front()
     }
@@ -931,6 +937,19 @@ mod tests {
         assert_eq!(e.public_key(), None);
         e.reload(conf(A_PRIV, "10.7.0.2/24", alloc::vec![]), now);
         assert_eq!(e.public_key(), Some(crate::crypto::x25519_public(&A_PRIV)));
+    }
+
+    #[test]
+    fn amnezia_only_when_the_config_sets_it() {
+        let now = Instant::from_nanos(1_000_000_000);
+        let mut e = Engine::new(now, Duration::from_secs(1_700_000_000));
+        assert!(!e.amnezia());
+        e.reload(conf(A_PRIV, "10.7.0.2/24", alloc::vec![]), now);
+        assert!(!e.amnezia());
+        e.reload(conf_awg(A_PRIV, "10.7.0.2/24", alloc::vec![], awg_params()), now);
+        assert!(e.amnezia());
+        e.reload(conf(A_PRIV, "10.7.0.2/24", alloc::vec![]), now);
+        assert!(!e.amnezia());
     }
 
     #[test]

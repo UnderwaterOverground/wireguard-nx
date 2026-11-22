@@ -442,30 +442,43 @@ limit.
     renamed to `wg0.conf` at boot, so it works as it is.
 - **The overlay says "Config error".**
   - It names the `.conf` and the line it couldn't read (a key that isn't
-    valid base64, a missing `PrivateKey` or `Address`, an unknown setting).
-    Fix the file and restart, or pick another file on the Config page.
-- **The overlay says "Couldn't look up ..., the Endpoint's name".**
-  - The name in `Endpoint` doesn't resolve. Check its spelling, and that
-    your DDNS name is up to date. wireguard-nx tries again every 30 s.
-- **The overlay says "Endpoint ... only works at home".**
+    a valid key, a missing `PrivateKey` or `Address`, an unknown setting).
+    Usually part of the config is missing or was changed by hand: send a
+    fresh copy from your server with **Add config**, or pick another file
+    on the Config page.
+- **The overlay says "Couldn't find the server ...".**
+  - The name in your config's `Endpoint` doesn't exist. Check its spelling,
+    and that your DDNS name is up to date. wireguard-nx tries again every
+    30 s.
+- **The overlay says the Endpoint "is a home-network address".**
   - The `Endpoint` is a home-network address (`192.168.x`, `10.x`,
     `172.16.x` to `172.31.x`), and the Switch is on another network. Use
-    your public address or a DDNS name instead; it works at home too.
-- **The overlay says "No answer from ...".**
+    your home's public IP or a DDNS name instead; it works at home too.
+- **The overlay says "Your server ... isn't answering".**
   - The Switch has sent several handshakes and the server answered none.
     WireGuard servers stay silent on purpose when something's wrong, so
-    it's one of: the UDP port isn't forwarded to the server (or a firewall
-    drops it), or the server doesn't list the Switch's public key (compare
-    the overlay's **Public key** page with the server's peer list), or the
-    pre-shared key differs.
+    the Switch can't tell which of these it is:
+    - the UDP port isn't forwarded to the server on your router, or a
+      firewall drops it;
+    - the server doesn't list the Switch's public key (compare the
+      overlay's **Public key** page with the server's peer list), or the
+      pre-shared key differs;
+    - **AmneziaWG only:** the `Jc`, `Jmin`, `Jmax`, `S1`–`S4`, `H1`–`H4`
+      (and, if set, `I1`–`I5` and `HeaderProtectionKey`) settings in the
+      config's `[Interface]` don't match the server's exactly. Get a fresh
+      config from the Amnezia app or your server rather than typing them.
+      A config with none of those settings is plain WireGuard, which an
+      AmneziaWG server also ignores: if your server is AmneziaWG, the
+      config must have them.
   - To rule the Switch out, import the same config into the WireGuard app
-    on a phone, turn off its Wi-Fi, and see whether it connects over mobile
-    data. Turn the phone's tunnel off again afterwards: two devices with
-    the same key knock each other off.
-- **The overlay says "Connecting..." and "No handshake yet".**
-  - It's still trying, or there's no reason to give yet. **Connections**
-    shows per peer whether its endpoint is resolved and how many handshakes
-    went unanswered.
+    (or the AmneziaWG app) on a phone, turn off its Wi-Fi, and see whether
+    it connects over mobile data. Turn the phone's tunnel off again
+    afterwards: two devices with the same key knock each other off.
+- **The overlay says "Trying to reach your server..." for a while.**
+  - It's still trying, or there's no reason to give yet: after two
+    unanswered handshakes (about 10 seconds) it says why if it can.
+    **Connections** shows per peer whether its endpoint is resolved and how
+    many handshakes went unanswered.
   - A console whose clock is badly wrong can't handshake either (WireGuard
     checks timestamps). wireguard-nx corrects a wrong clock from the
     network; if the log says it couldn't, set the clock.

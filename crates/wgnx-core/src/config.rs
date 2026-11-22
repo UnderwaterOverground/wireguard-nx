@@ -282,7 +282,7 @@ pub fn parse(text: &str) -> Result<WgConfig, ParseError> {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
-            return Err(err(line_no, "expected Key = Value".into()));
+            return Err(err(line_no, "this line should look like Key = Value".into()));
         };
         let key = key.trim().to_ascii_lowercase();
         let value = value.trim();
@@ -365,10 +365,10 @@ pub fn parse(text: &str) -> Result<WgConfig, ParseError> {
         }
     }
 
-    let Some(iface) = iface else { return Err(err(0, "no [Interface] section".into())) };
-    let Some(private_key) = iface.private_key else { return Err(err(0, "[Interface] has no PrivateKey".into())) };
+    let Some(iface) = iface else { return Err(err(0, "no [Interface] section, so it isn't a whole WireGuard config".into())) };
+    let Some(private_key) = iface.private_key else { return Err(err(0, "[Interface] has no PrivateKey (send the config with Add config, and the Switch adds one)".into())) };
     if iface.addresses.is_empty() {
-        return Err(err(0, "[Interface] has no Address".into()));
+        return Err(err(0, "[Interface] has no Address (the Switch's address in the tunnel, from your server)".into()));
     }
     let mut awg = iface.awg;
     awg.signatures = iface.signatures.into_iter().flatten().collect();
@@ -376,7 +376,7 @@ pub fn parse(text: &str) -> Result<WgConfig, ParseError> {
     let our_public = crate::crypto::x25519_public(&private_key);
     let mut out_peers: Vec<PeerConf> = Vec::with_capacity(peers.len());
     for (i, p) in peers.into_iter().enumerate() {
-        let Some(public_key) = p.public_key else { return Err(err(p.line, "[Peer] has no PublicKey".into())) };
+        let Some(public_key) = p.public_key else { return Err(err(p.line, "[Peer] has no PublicKey (the server's key)".into())) };
         if public_key == our_public {
             return Err(err(p.line, "[Peer] PublicKey is this interface's own key".into()));
         }
@@ -528,8 +528,9 @@ fn truncate(s: &str) -> String {
 }
 
 fn key32(b64: &str) -> Result<[u8; 32], String> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| "not valid base64".to_string())?;
-    bytes.as_slice().try_into().map_err(|_| format!("{} bytes, not 32", bytes.len()))
+    let bad = || "not a valid key (keys are 44 characters, ending in =)".to_string();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| bad())?;
+    bytes.as_slice().try_into().map_err(|_| bad())
 }
 
 fn list(value: &str) -> impl Iterator<Item = &str> {
@@ -667,16 +668,16 @@ mod tests {
     #[test]
     fn errors_name_the_line() {
         let e = |t: &str| parse(t).unwrap_err();
-        assert_eq!(e("[Interface]\nPrivateKey = nope!\n"), ParseError { line: 2, msg: "PrivateKey: not valid base64".into() });
-        assert_eq!(e(&format!("[Interface]\nAddress = 10.0.0.2\n[Peer]\nPublicKey = {KEY_B}\n")).msg, "[Interface] has no PrivateKey");
-        assert_eq!(e(&format!("[Interface]\nPrivateKey = {KEY_A}\n")).msg, "[Interface] has no Address");
+        assert_eq!(e("[Interface]\nPrivateKey = nope!\n"), ParseError { line: 2, msg: "PrivateKey: not a valid key (keys are 44 characters, ending in =)".into() });
+        assert_eq!(e(&format!("[Interface]\nAddress = 10.0.0.2\n[Peer]\nPublicKey = {KEY_B}\n")).msg, "[Interface] has no PrivateKey (send the config with Add config, and the Switch adds one)");
+        assert_eq!(e(&format!("[Interface]\nPrivateKey = {KEY_A}\n")).msg, "[Interface] has no Address (the Switch's address in the tunnel, from your server)");
         assert_eq!(e(&format!("[Interface]\nPrivateKey = {KEY_A}\nAddress = 10.0.0.2\n[Interface]\n")).line, 4);
         assert_eq!(e(&format!("[Interface]\nPrivateKey = {KEY_A}\nAddress = 10.0.0.2\nBogus = 1\n")).line, 4);
         assert_eq!(e(&format!("[Interface]\nPrivateKey = {KEY_A}\nAddress = 10.0.0.2\nMTU = 100\n")).line, 4);
         assert_eq!(e(&format!("[Interface]\nPrivateKey = {KEY_A}\nAddress = 10.0.0.2\n[Peer]\nPublicKey = {KEY_B}\n[Peer]\nPublicKey = {KEY_B}\n")).line, 6);
         assert_eq!(e(&format!("[Interface]\nPrivateKey = {KEY_A}\nAddress = 10.0.0.2\n[Peer]\nAllowedIPs = 10.0.0.1\n")).line, 4);
         assert_eq!(e("PrivateKey = x\n").line, 1);
-        assert_eq!(e("[Interface]\nPrivateKey\n").msg, "expected Key = Value");
+        assert_eq!(e("[Interface]\nPrivateKey\n").msg, "this line should look like Key = Value");
         let own = parse(&format!("[Interface]\nPrivateKey = {KEY_A}\nAddress = 10.0.0.2\n[Peer]\nPublicKey = {}\n", {
             use base64::Engine as _;
             let k = key32(KEY_A).unwrap();
@@ -684,7 +685,7 @@ mod tests {
         }))
         .unwrap_err();
         assert!(own.msg.contains("own key"), "{own}");
-        assert_eq!(format!("{}", e("[Interface]\nPrivateKey = nope!\n")), "line 2: PrivateKey: not valid base64");
+        assert_eq!(format!("{}", e("[Interface]\nPrivateKey = nope!\n")), "line 2: PrivateKey: not a valid key (keys are 44 characters, ending in =)");
     }
 
     #[test]
@@ -724,7 +725,7 @@ mod tests {
         let a = parse(&text).unwrap().interface.awg;
         assert_eq!(a.header_key, Some(key32(KEY_B).unwrap()));
         assert!(!a.is_plain());
-        assert_eq!(e("HeaderProtectionKey = 00"), ParseError { line: 4, msg: "HeaderProtectionKey: not valid base64".into() });
+        assert_eq!(e("HeaderProtectionKey = 00"), ParseError { line: 4, msg: "HeaderProtectionKey: not a valid key (keys are 44 characters, ending in =)".into() });
         assert_eq!(e(&format!("S1 = 12\nS2 = 12\nS3 = 12\nHeaderProtectionKey = {KEY_B}")).msg, "AmneziaWG: S4 0: HeaderProtectionKey needs S1-S4 of at least 12");
         // The rest of AmneziaWG 3 as a client conf may carry it: sender-side
         // settings are ignored, RandomTrailers is kept, a keepalive range

@@ -83,7 +83,12 @@ enum {
     WGNX_CTL_FLAG_OFFLINE = 4,     // the console has no internet connection
     WGNX_CTL_FLAG_CONF_ERROR = 8,  // the .conf didn't load (GetLastError says why); nothing is configured
     WGNX_CTL_FLAG_CONF_MISSING = 16,  // with CONF_ERROR: there was no .conf to load (GetLastError says what to do)
+    WGNX_CTL_FLAG_AMNEZIA = 32,    // the loaded .conf sets AmneziaWG's obfuscation
 };
+
+// How GetLastError's message starts when the Endpoint's name didn't resolve
+// (the overlay shows it in place of other hints).
+#define WGNX_CTL_LOOKUP_FAILED "Couldn't find the server "
 
 typedef struct {
     uint32_t version;    // WGNX_CTL_VERSION

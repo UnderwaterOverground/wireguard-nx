@@ -117,7 +117,7 @@ typedef struct {
 // An interface with no configuration yet (no address, no peers).
 WgnxEngine *wgnx_engine_new(uint64_t now_ns, uint64_t unix_secs);
 // Parses and applies a .conf. On failure nothing changes and the reason
-// ("line 12: PublicKey: not valid base64") is in err[err_cap] (may be NULL/0).
+// ("line 12: PublicKey: not a valid key") is in err[err_cap] (may be NULL/0).
 // Sessions start over; overlay socket ids stay valid.
 bool wgnx_engine_reload(WgnxEngine *e, const WgnxConfig *cfg, uint64_t now_ns, char *err, size_t err_cap);
 void wgnx_engine_free(WgnxEngine *e);
@@ -131,6 +131,8 @@ bool wgnx_engine_configured(WgnxEngine *e);
 // Our public key (the one the server lists for us) into out[32], once
 // configured. False before.
 bool wgnx_engine_public_key(WgnxEngine *e, uint8_t out[32]);
+// Whether the loaded config sets AmneziaWG's obfuscation (Jc, S1, H1, ...).
+bool wgnx_engine_amnezia(WgnxEngine *e);
 bool wgnx_engine_poll_io(WgnxEngine *e, WgnxIo *out);
 bool wgnx_engine_poll_event(WgnxEngine *e, WgnxEvent *out);
 // A datagram arrived on the engine's UDP socket.

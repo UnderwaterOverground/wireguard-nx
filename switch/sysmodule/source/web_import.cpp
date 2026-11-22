@@ -238,10 +238,13 @@ namespace ams::web_import {
             }
             char err[160];
             if (!wgnx_conf_check(conf, n, err, sizeof err)) {
-                char msg[220];
-                util::SNPrintf(msg, sizeof msg, "That config doesn't load: %s", err);
+                char msg[300];
+                util::SNPrintf(msg, sizeof msg, "The Switch can't use that config: %s.", err);
                 Log("import: an upload didn't load: %s", err);
                 SetLine(msg);
+                // The page says what to do as well.
+                util::SNPrintf(msg, sizeof msg, "The Switch can't use that config: %s.\n\n"
+                               "Copy the whole config from your server again, from [Interface] to the end, and send it again.", err);
                 return RespondText(fd, 400, msg);
             }
             // name= from the query, else wg0; never over an existing file.
@@ -373,7 +376,7 @@ namespace ams::web_import {
                 Log("import: cannot listen on port %u (errno %d)", g_port, errno);
                 std::scoped_lock lk(g_mutex);
                 g_state = WGNX_CTL_IMPORT_FAILED;
-                util::SNPrintf(g_line, sizeof g_line, "The Switch couldn't open the page (port %u is taken).", g_port);
+                util::SNPrintf(g_line, sizeof g_line, "The Switch couldn't open the page (port %u is taken). Restart the Switch and try again.", g_port);
                 g_running = false;
                 return;
             }

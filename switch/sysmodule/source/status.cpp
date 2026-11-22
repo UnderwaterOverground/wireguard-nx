@@ -140,11 +140,13 @@ namespace ams::status {
         if (g_runtime && !g_paused && g_status.state != WGNX_CTL_STOPPING) g_status.state = WGNX_CTL_CONNECTING;
     }
 
-    void SetPublicKey(const u8 *key) {
+    void SetPublicKey(const u8 *key, bool amnezia) {
         char out[key_text::Len + 1];
         key_text::Encode(key, out);
         std::scoped_lock lk(g_mutex);
         std::memcpy(g_public_key, out, sizeof g_public_key);
+        if (amnezia) g_status.flags |= WGNX_CTL_FLAG_AMNEZIA;
+        else g_status.flags &= ~static_cast<u32>(WGNX_CTL_FLAG_AMNEZIA);
     }
 
     void SetConfError(const char *name, const char *error) {
@@ -294,7 +296,7 @@ namespace ams::status {
         // A config error says more; keep it.
         if (g_status.flags & WGNX_CTL_FLAG_CONF_ERROR) return;
         char msg[192];
-        util::SNPrintf(msg, sizeof msg, "Couldn't look up %s, the Endpoint's name.", host);
+        util::SNPrintf(msg, sizeof msg, WGNX_CTL_LOOKUP_FAILED "%s. Check the Endpoint in your config for typos.", host);
         CopySafe(g_last_error, sizeof g_last_error, msg);
         g_lookup_error = true;
     }

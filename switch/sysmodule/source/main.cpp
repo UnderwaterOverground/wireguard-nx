@@ -469,7 +469,7 @@ namespace ams {
             } else if (txt[0]) {
                 util::SNPrintf(out, cap, "Rename %s to %.*s, then restart the Switch.", txt, static_cast<int>(std::strlen(txt) - 4), txt);
             } else {
-                util::SNPrintf(out, cap, "No WireGuard config yet. Open the overlay and choose Add config, or copy a .conf to config/wireguard-nx.");
+                util::SNPrintf(out, cap, "No WireGuard config yet. Select Add config in the WireGuard overlay to send one from your phone.");
             }
         }
 
@@ -762,9 +762,11 @@ namespace ams {
             WgnxPrefix own[::wgnx::VSock::MaxOwnAddrs];
             u32 peers = 0;
             static u8 public_key[32];
+            bool amnezia = false;
             auto load = [&](WgnxEngine *e) {
                 if (!wgnx_engine_reload(e, &wc, wgnx_driver_now_ns(), err, sizeof err)) return false;
                 if (!wgnx_engine_public_key(e, public_key)) std::memset(public_key, 0, sizeof public_key);
+                amnezia = wgnx_engine_amnezia(e);
                 n_routes = wgnx_engine_routes(e, routes, ::wgnx::VSock::MaxRoutes);
                 n_own = std::min(wgnx_engine_addresses(e, own, ::wgnx::VSock::MaxOwnAddrs), ::wgnx::VSock::MaxOwnAddrs);
                 static WgnxPeerInfo info[WGNX_CTL_MAX_PEERS];
@@ -782,7 +784,7 @@ namespace ams {
             ::wgnx::VSock::SetOwnAddrs(own, n_own);
             util::SNPrintf(g_conf_name, sizeof g_conf_name, "%s", name);
             status::SetConf(name, peers);
-            status::SetPublicKey(public_key);
+            status::SetPublicKey(public_key, amnezia);
             WgnxPrefix addr[1];
             const bool have_addr = wgnx_engine_addresses(engine, addr, 1) > 0 && addr[0].family == 4;
             u32 addr_be = 0;
