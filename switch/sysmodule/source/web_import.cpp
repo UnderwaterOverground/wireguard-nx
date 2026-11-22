@@ -23,6 +23,7 @@ extern "C" {
 #include "import_page.h"
 #include "key_text.hpp"
 #include "log.hpp"
+#include "stack_watch.hpp"
 #include "web_import.hpp"
 
 namespace ams::web_import {
@@ -59,8 +60,10 @@ namespace ams::web_import {
         constinit std::atomic<bool> g_stop = false;
         constinit std::atomic<bool> g_running = false;  // the thread is in its loop
         constinit bool g_thread_made = false;           // created, not yet waited for (g_mutex)
-        // From the heap while the page is open, not kept for good.
-        constexpr size_t ThreadStackSize = 0x2000;
+        // From the heap while the page is open, not kept for good. A saved
+        // config is parsed and applied on this thread, which took the ctl
+        // thread to 9 KB: room to spare. Its use is logged when it closes.
+        constexpr size_t ThreadStackSize = 0x5000;
         constinit void *g_thread_stack = nullptr;
         constinit os::ThreadType g_thread;
 
@@ -461,6 +464,12 @@ namespace ams::web_import {
             os::WaitThread(std::addressof(g_thread));
             os::DestroyThread(std::addressof(g_thread));
             g_thread_made = false;
+            // The stack grows down: the painted bytes left at the bottom were
+            // never used.
+            const u8 *p = static_cast<const u8 *>(g_thread_stack);
+            size_t untouched = 0;
+            while (untouched < ThreadStackSize && p[untouched] == 0xA5) untouched++;
+            Log("import: stack used %zu/%zu KB (max)", (ThreadStackSize - untouched + 1023) / 1024, ThreadStackSize / 1024);
             std::free(g_thread_stack);
             g_thread_stack = nullptr;
         }
@@ -510,6 +519,7 @@ namespace ams::web_import {
         g_stop = false;
         g_running = true;
         g_thread_stack = std::aligned_alloc(os::ThreadStackAlignment, ThreadStackSize);
+        if (g_thread_stack) stack_watch::Paint(g_thread_stack, ThreadStackSize);
         if (!g_thread_stack || R_FAILED(os::CreateThread(std::addressof(g_thread), ThreadMain, nullptr, g_thread_stack, ThreadStackSize,
                                                          os::GetThreadCurrentPriority(os::GetCurrentThread())))) {
             std::free(g_thread_stack);
@@ -537,6 +547,12 @@ namespace ams::web_import {
         g_mutex.Lock();
         Reap();
         if (g_state == WGNX_CTL_IMPORT_WAITING) g_state = WGNX_CTL_IMPORT_OFF;
+    }
+
+    void Tick() {
+        if (g_running) return;
+        std::scoped_lock lk(g_mutex);
+        if (!g_running) Reap();
     }
 
     u32 GetState(char *text, size_t cap) {

@@ -25,6 +25,9 @@ namespace ams::web_import {
     void Stop();
     u32 GetState(char *text, size_t cap);
 
+    // Engine loop housekeeping: frees a page thread that has finished.
+    void Tick();
+
     // From the power thread on the way to sleep: asks the page's thread to
     // close its sockets and waits for it (a bounded time). Touches no
     // socket itself.

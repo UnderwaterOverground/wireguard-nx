@@ -1316,10 +1316,9 @@ namespace {
 
             ~ImportGui() override {
                 ctl::g_import_watch = false;
-                if (g_import_phase == ImportPhase::Open || g_import_phase == ImportPhase::Opening) {
-                    ctl::g_import_stop = true;
-                    ctl::Wake();
-                }
+                // Closes it if it's still open (and frees it either way).
+                ctl::g_import_stop = true;
+                ctl::Wake();
                 g_import_phase = ImportPhase::Off;
             }
 

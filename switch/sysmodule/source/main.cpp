@@ -1408,6 +1408,7 @@ namespace ams {
         rt->Run([&](WgnxDriver *d) {
             const u64 now = armTicksToNs(armGetSystemTick());
             WatchBootMemory(now);
+            web_import::Tick();
             // A round takes at most about a second (the poll timeout).
             if (g_last_round_ns && now - g_last_round_ns > 3'000'000'000ull) {
                 Log("engine loop stalled: %llu ms since the last round", static_cast<unsigned long long>((now - g_last_round_ns) / 1'000'000));
