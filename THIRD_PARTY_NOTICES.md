@@ -9,6 +9,7 @@ apply to the parts they cover; see each project for the full text.
 |---|---|---|
 | [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) libstratosphere / libvapours (1.12.0) | GPL-2.0 | `third_party/Atmosphere` (submodule); linked into the sysmodule |
 | [libtesla](https://github.com/WerWolv/libtesla) | GPL-2.0 | `third_party/libtesla` (submodule); the overlay |
+| [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) by Project Nayuki | MIT | `third_party/qrcodegen`; the overlay's QR code for adding a config |
 | [libnx](https://github.com/switchbrew/libnx) | ISC | devkitPro; all console binaries |
 | [tailscale-rs](https://github.com/tailscale/tailscale-rs) (`ts_tunnel`, `ts_noise`, `ts_keys`, `ts_packet`, `ts_time`, `ts_util`) | BSD-3-Clause (+ `PATENTS`) | `third_party/tailscale-rs`, ported to `no_std`; see `VENDORED.md` there |
 

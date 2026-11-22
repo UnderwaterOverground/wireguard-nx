@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "wgnx_ctl.h"
+#include "qrcodegen.h"
 // The newest firmware the sysmodule's Atmosphère libraries know (built from
 // the same tree): on a newer major version they abort before wireguard-nx can
 // log anything (patches/atmosphere-firmware-major-only.patch).
@@ -45,6 +46,8 @@ namespace {
             char last_error[192] = {};
             char conf_name[WGNX_CTL_CONF_NAME_MAX] = {};
             char public_key[WGNX_CTL_KEY_MAX] = {};
+            u32 import_state = 0;
+            char import_text[WGNX_CTL_IMPORT_TEXT_MAX] = {};
             WgnxPeerInfo peers[WGNX_CTL_MAX_PEERS] = {};
             u32 peer_count = 0;  // configured, which can be more than fit in peers
         };
@@ -69,6 +72,14 @@ namespace {
         Result g_set_conf_rc = 0;
         u32 g_set_conf_code = 0;
         std::atomic<u64> g_call_since{0};  // system tick the current request began, 0: none
+        // Add config: a StartImport/StopImport to send, and whether to ask
+        // GetImport with each refresh (while its page is open).
+        std::atomic<bool> g_import_start{false};
+        std::atomic<bool> g_import_stop{false};
+        std::atomic<bool> g_import_watch{false};
+        std::atomic<bool> g_import_start_done{false};
+        u32 g_import_start_state = 0;
+        char g_import_url[WGNX_CTL_IMPORT_TEXT_MAX] = {};  // or why it didn't open (under g_mutex)
 
         Service g_session;  // the thread's own
         bool g_open = false;
@@ -110,6 +121,13 @@ namespace {
             if (s.status_ok) GetString(5, s.conf_name, sizeof s.conf_name);
             // An older sysmodule doesn't have it: then "".
             if (s.status_ok) GetString(7, s.public_key, sizeof s.public_key);
+            if (s.status_ok && g_import_watch) {
+                Call([&] {
+                    return serviceDispatchOut(&g_session, 10, s.import_state, .buffer_attrs = {SfBufferAttr_HipcMapAlias | SfBufferAttr_Out},
+                                              .buffers = {{s.import_text, sizeof s.import_text}});
+                });
+                s.import_text[sizeof s.import_text - 1] = 0;
+            }
             if (s.status_ok) {
                 u32 n = 0;
                 const Result rc = Call([&] {
@@ -166,6 +184,30 @@ namespace {
                     g_set_conf_code = code;
                     std::snprintf(g_conf_set, sizeof g_conf_set, "%s", name);
                     g_set_conf_done = true;
+                }
+                if (g_open && g_import_stop.exchange(false)) {
+                    Call([&] { return serviceDispatch(&g_session, 9); });
+                }
+                if (g_import_start.exchange(false)) {
+                    static char text[WGNX_CTL_IMPORT_TEXT_MAX];
+                    u32 state = WGNX_CTL_IMPORT_FAILED;
+                    std::snprintf(text, sizeof text, "wireguard-nx isn't running.");
+                    if (g_open) {
+                        const Result rc = Call([&] {
+                            return serviceDispatchOut(&g_session, 8, state, .buffer_attrs = {SfBufferAttr_HipcMapAlias | SfBufferAttr_Out},
+                                                      .buffers = {{text, sizeof text}});
+                        });
+                        text[sizeof text - 1] = 0;
+                        if (R_FAILED(rc)) {
+                            state = WGNX_CTL_IMPORT_FAILED;
+                            std::snprintf(text, sizeof text, "This wireguard-nx is too old for it: update it.");
+                        }
+                    }
+                    mutexLock(&g_mutex);
+                    std::snprintf(g_import_url, sizeof g_import_url, "%s", text);
+                    mutexUnlock(&g_mutex);
+                    g_import_start_state = state;
+                    g_import_start_done = true;
                 }
                 Refresh();
                 if (paused >= 0) g_pause_pending = false;
@@ -462,6 +504,18 @@ namespace {
     char g_last_error[192] = {};
     char g_conf_name[WGNX_CTL_CONF_NAME_MAX] = {};
     char g_public_key[WGNX_CTL_KEY_MAX] = {};
+    // Add config: the page's address (or why it didn't open) and state,
+    // then its latest state and line while it's open.
+    enum class ImportPhase { Off, Opening, Open, Done };
+    ImportPhase g_import_phase = ImportPhase::Off;
+    u32 g_import_state = WGNX_CTL_IMPORT_OFF;
+    char g_import_url[WGNX_CTL_IMPORT_TEXT_MAX] = {};
+    char g_import_text[WGNX_CTL_IMPORT_TEXT_MAX] = {};
+    // Its QR code (version 6 at most: the address is under 40 characters).
+    constexpr int QrMaxVersion = 6;
+    uint8_t g_qr[qrcodegen_BUFFER_LEN_FOR_VERSION(QrMaxVersion)];
+    uint8_t g_qr_tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(QrMaxVersion)];
+    bool g_qr_ok = false;
     WgnxPeerInfo g_peers[WGNX_CTL_MAX_PEERS] = {};
     u32 g_peer_count = 0;  // configured; the first (up to WGNX_CTL_MAX_PEERS) are in g_peers
     u32 g_peers_shown = 0;  // how many are in g_peers
@@ -530,6 +584,21 @@ namespace {
         std::snprintf(g_conf_name, sizeof g_conf_name, "%s", s.conf_name);
         std::snprintf(g_public_key, sizeof g_public_key, "%s", s.public_key);
         if (ctl::g_set_conf_done) FinishSetConf();
+        if (ctl::g_import_start_done.exchange(false)) {
+            mutexLock(&ctl::g_mutex);
+            std::snprintf(g_import_url, sizeof g_import_url, "%s", ctl::g_import_url);
+            mutexUnlock(&ctl::g_mutex);
+            g_import_state = ctl::g_import_start_state;
+            g_import_text[0] = 0;
+            g_import_phase = g_import_state == WGNX_CTL_IMPORT_WAITING ? ImportPhase::Open : ImportPhase::Done;
+            g_qr_ok = g_import_phase == ImportPhase::Open &&
+                      qrcodegen_encodeText(g_import_url, g_qr_tmp, g_qr, qrcodegen_Ecc_MEDIUM, qrcodegen_VERSION_MIN, QrMaxVersion,
+                                           qrcodegen_Mask_AUTO, true);
+        } else if (g_import_phase == ImportPhase::Open && s.status_ok) {
+            g_import_state = s.import_state;
+            std::snprintf(g_import_text, sizeof g_import_text, "%s", s.import_text);
+            if (g_import_state != WGNX_CTL_IMPORT_WAITING) g_import_phase = ImportPhase::Done;
+        }
     }
 
     // "12 s ago", "4 min ago", "2 h ago".
@@ -1190,6 +1259,88 @@ namespace {
             u32 m_frames = 0;
     };
 
+    // Add config: a QR code and address for a page on the console's own
+    // network, where a phone or computer can send the Switch a .conf.
+    void DrawImport(tsl::gfx::Renderer *r, s32 x, s32 y, s32 w, s32 h) {
+        if (g_import_phase == ImportPhase::Opening || g_import_phase == ImportPhase::Off) {
+            r->drawString("Opening...", false, x + 20, y + 35, 20, r->a(Grey));
+            return;
+        }
+        if (g_import_phase == ImportPhase::Done) {
+            const bool saved = g_import_state == WGNX_CTL_IMPORT_SAVED;
+            r->drawString(saved ? "Config added" : "Add config closed", false, x + 20, y + 40, 26, r->a(saved ? Green : Grey));
+            const char *why = g_import_state == WGNX_CTL_IMPORT_FAILED && !g_import_text[0] ? g_import_url : g_import_text;
+            if (why[0]) DrawTwoLines(r, why, x + 20, y + 80, 17, White, 40);
+            if (saved) r->drawString("Press B to see it connect.", false, x + 20, y + 140, 15, r->a(Grey));
+            else r->drawString("Press B, then A on Add config to open it again.", false, x + 20, y + 140, 15, r->a(Grey));
+            return;
+        }
+        r->drawString("Scan this with your phone, or open the", false, x + 20, y + 25, 15, r->a(White));
+        r->drawString("address in a browser on the same Wi-Fi:", false, x + 20, y + 45, 15, r->a(White));
+        s32 ty = y + 60;
+        if (g_qr_ok) {
+            const int n = qrcodegen_getSize(g_qr);
+            const int quiet = 3, scale = std::max(1, std::min((w - 40) / (n + 2 * quiet), 200 / (n + 2 * quiet)));
+            const int side = (n + 2 * quiet) * scale;
+            const s32 qx = x + (w - side) / 2;
+            r->drawRect(qx, ty, side, side, r->a(White));
+            for (int my = 0; my < n; my++)
+                for (int mx = 0; mx < n; mx++)
+                    if (qrcodegen_getModule(g_qr, mx, my)) r->drawRect(qx + (quiet + mx) * scale, ty + (quiet + my) * scale, scale, scale, r->a(Black));
+            ty += side + 30;
+        } else {
+            ty += 30;
+        }
+        r->drawString(g_import_url, false, x + 20, ty, 17, r->a(White));
+        ty += 32;
+        // The last upload that didn't load, if any.
+        if (g_import_text[0]) {
+            DrawTwoLines(r, g_import_text, x + 20, ty, 15, Yellow, 46);
+            ty += 40;
+        }
+        r->drawString("Paste or upload your server's config there.", false, x + 20, ty, 15, r->a(Grey));
+        r->drawString("This closes once one is saved, or after", false, x + 20, ty + 20, 15, r->a(Grey));
+        r->drawString("10 minutes. Keep it open meanwhile.", false, x + 20, ty + 40, 15, r->a(Grey));
+    }
+
+    class ImportGui : public tsl::Gui {
+        public:
+            ImportGui() {
+                g_import_phase = ImportPhase::Opening;
+                g_import_text[0] = 0;
+                g_qr_ok = false;
+                ctl::g_import_watch = true;
+                ctl::g_import_start = true;
+                ctl::Wake();
+            }
+
+            ~ImportGui() override {
+                ctl::g_import_watch = false;
+                if (g_import_phase == ImportPhase::Open || g_import_phase == ImportPhase::Opening) {
+                    ctl::g_import_stop = true;
+                    ctl::Wake();
+                }
+                g_import_phase = ImportPhase::Off;
+            }
+
+            tsl::elm::Element *createUI() override {
+                auto *frame = new tsl::elm::OverlayFrame("WireGuard", "Add config");
+                auto *list = new tsl::elm::List();
+                list->addItem(new Drawer(DrawImport), 420);
+                frame->setContent(list);
+                return frame;
+            }
+
+            void update() override {
+                if (++m_frames % 30 != 0) return;
+                Poll();
+                Refresh();
+            }
+
+        private:
+            u32 m_frames = 0;
+    };
+
     // This Switch's public key, big enough to compare with the server's
     // peer list a character at a time.
     void DrawKey(tsl::gfx::Renderer *r, s32 x, s32 y, s32 w, s32 h) {
@@ -1261,6 +1412,16 @@ namespace {
                     return true;
                 });
                 list->addItem(m_conf);
+
+                // A .conf from a phone or computer, over Wi-Fi.
+                auto *add = new tsl::elm::ListItem("Add config");
+                add->setClickListener([](u64 keys) {
+                    if (!(keys & HidNpadButton_A)) return false;
+                    if (!g_status_ok) return true;
+                    tsl::changeTo<ImportGui>();
+                    return true;
+                });
+                list->addItem(add);
 
                 // What the server must list for the Switch.
                 auto *key = new tsl::elm::ListItem("Public key");

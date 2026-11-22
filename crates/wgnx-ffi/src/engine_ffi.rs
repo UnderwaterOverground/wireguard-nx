@@ -114,6 +114,49 @@ pub unsafe extern "C" fn wgnx_engine_new(now_ns: u64, unix_secs: u64) -> *mut Wg
     Box::into_raw(Box::new(WgnxEngine { engine: Engine::new(now, Duration::from_secs(unix_secs)), now, io_data: Vec::new(), event_text: Vec::new() }))
 }
 
+/// Writes `msg` to `err[err_cap]`, cut short and NUL-terminated (if any).
+unsafe fn write_c_str(err: *mut c_char, err_cap: usize, msg: &str) {
+    if !err.is_null() && err_cap > 0 {
+        let n = msg.len().min(err_cap - 1);
+        core::ptr::copy_nonoverlapping(msg.as_ptr(), err.cast::<u8>(), n);
+        *err.add(n) = 0;
+    }
+}
+
+/// Parses a .conf without applying it: true if it would load, else the
+/// reason ("line 12: PublicKey: not valid base64") in `err[err_cap]`.
+#[no_mangle]
+pub unsafe extern "C" fn wgnx_conf_check(conf: *const c_char, len: usize, err: *mut c_char, err_cap: usize) -> bool {
+    if conf.is_null() {
+        write_c_str(err, err_cap, "no configuration");
+        return false;
+    }
+    let Ok(text) = core::str::from_utf8(core::slice::from_raw_parts(conf.cast::<u8>(), len)) else {
+        write_c_str(err, err_cap, "the file is not UTF-8 text");
+        return false;
+    };
+    match wgnx_core::config::parse(text) {
+        Ok(_) => true,
+        Err(pe) => {
+            write_c_str(err, err_cap, &alloc::format!("{pe}"));
+            false
+        }
+    }
+}
+
+/// A new WireGuard key pair (32 bytes each), as `wg genkey` and `wg pubkey`
+/// make one. False if the random generator isn't seeded.
+#[no_mangle]
+pub unsafe extern "C" fn wgnx_keypair(private: *mut u8, public: *mut u8) -> bool {
+    let Ok(mut key) = wgnx_core::rng::bytes32() else { return false };
+    key[0] &= 248;
+    key[31] = (key[31] & 127) | 64;
+    let public_key = wgnx_core::crypto::x25519_public(&key);
+    core::ptr::copy_nonoverlapping(key.as_ptr(), private, 32);
+    core::ptr::copy_nonoverlapping(public_key.as_ptr(), public, 32);
+    true
+}
+
 /// Parses `cfg->conf` and applies it. On failure nothing changes and the
 /// reason ("line 12: PublicKey: not valid base64") is written to
 /// `err[err_cap]` (NUL-terminated; may be NULL/0).

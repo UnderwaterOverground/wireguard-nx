@@ -5,6 +5,7 @@
 #include "log.hpp"
 #include "stack_watch.hpp"
 #include "status.hpp"
+#include "web_import.hpp"
 
 #define WGNX_CTL_INTERFACE_INFO(C, H)                                                                                                    \
     AMS_SF_METHOD_INFO(C, H, 0, Result, GetStatus,    (sf::Out<::WgnxCtlStatus> out),                       (out))                   \
@@ -14,7 +15,10 @@
     AMS_SF_METHOD_INFO(C, H, 4, Result, GetPeers,     (const sf::OutBuffer &peers, sf::Out<u32> out_count),   (peers, out_count))      \
     AMS_SF_METHOD_INFO(C, H, 5, Result, GetConfName,  (const sf::OutBuffer &name, sf::Out<u32> out_len),      (name, out_len))         \
     AMS_SF_METHOD_INFO(C, H, 6, Result, SetConf,      (const sf::InBuffer &name, sf::Out<u32> out_code),      (name, out_code))          \
-    AMS_SF_METHOD_INFO(C, H, 7, Result, GetPublicKey, (const sf::OutBuffer &key, sf::Out<u32> out_len),       (key, out_len))
+    AMS_SF_METHOD_INFO(C, H, 7, Result, GetPublicKey, (const sf::OutBuffer &key, sf::Out<u32> out_len),       (key, out_len))            \
+    AMS_SF_METHOD_INFO(C, H, 8, Result, StartImport,  (const sf::OutBuffer &text, sf::Out<u32> out_state),    (text, out_state))         \
+    AMS_SF_METHOD_INFO(C, H, 9, Result, StopImport,   (),                                                     ())                        \
+    AMS_SF_METHOD_INFO(C, H, 10, Result, GetImport,   (const sf::OutBuffer &text, sf::Out<u32> out_state),    (text, out_state))
 
 AMS_SF_DEFINE_INTERFACE(ams::ctl, ICtl, WGNX_CTL_INTERFACE_INFO, 0x7767636C)
 
@@ -67,6 +71,21 @@ namespace ams::ctl {
             Result GetPublicKey(const sf::OutBuffer &key, sf::Out<u32> out_len) {
                 const size_t n = status::GetPublicKey(reinterpret_cast<char *>(key.GetPointer()), key.GetSize());
                 out_len.SetValue(static_cast<u32>(n));
+                R_SUCCEED();
+            }
+
+            Result StartImport(const sf::OutBuffer &text, sf::Out<u32> out_state) {
+                out_state.SetValue(web_import::Start(reinterpret_cast<char *>(text.GetPointer()), text.GetSize()));
+                R_SUCCEED();
+            }
+
+            Result StopImport() {
+                web_import::Stop();
+                R_SUCCEED();
+            }
+
+            Result GetImport(const sf::OutBuffer &text, sf::Out<u32> out_state) {
+                out_state.SetValue(web_import::GetState(reinterpret_cast<char *>(text.GetPointer()), text.GetSize()));
                 R_SUCCEED();
             }
 

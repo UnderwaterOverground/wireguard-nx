@@ -121,6 +121,12 @@ WgnxEngine *wgnx_engine_new(uint64_t now_ns, uint64_t unix_secs);
 // Sessions start over; overlay socket ids stay valid.
 bool wgnx_engine_reload(WgnxEngine *e, const WgnxConfig *cfg, uint64_t now_ns, char *err, size_t err_cap);
 void wgnx_engine_free(WgnxEngine *e);
+// Parses a .conf without applying it: true if it would load, else the
+// reason (as wgnx_engine_reload gives it) in err[err_cap].
+bool wgnx_conf_check(const char *conf, size_t len, char *err, size_t err_cap);
+// A new key pair (32 bytes each), as `wg genkey` and `wg pubkey` make one.
+// False if the random generator isn't seeded.
+bool wgnx_keypair(uint8_t private_key[32], uint8_t public_key[32]);
 bool wgnx_engine_configured(WgnxEngine *e);
 // Our public key (the one the server lists for us) into out[32], once
 // configured. False before.

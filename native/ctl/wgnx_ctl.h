@@ -20,6 +20,15 @@
 //   cmd 7  GetPublicKey(out buffer)   -> u32 length: this Switch's public key
 //          in base64 (44 characters, what the server lists for it), "" if
 //          no .conf is loaded.
+//   cmd 8  StartImport(out buffer)    -> u32 WGNX_CTL_IMPORT_*: opens (or keeps
+//          open) the page for adding a config over Wi-Fi; on WAITING the
+//          buffer has its address ("http://192.168.1.20/abcd2345"), else why
+//          not. It closes after a save, after WGNX_CTL_IMPORT_MINUTES, on
+//          StopImport, or when the console sleeps.
+//   cmd 9  StopImport()
+//   cmd 10 GetImport(out buffer)      -> u32 WGNX_CTL_IMPORT_*, with a line
+//          for the user: the last outcome (a saved .conf, an upload that
+//          didn't load, or why the page closed), "" if none yet.
 #pragma once
 #include <stdint.h>
 
@@ -57,6 +66,16 @@ enum {
     WGNX_CTL_CONF_INVALID = 2,    // it doesn't parse; GetLastError says where
     WGNX_CTL_CONF_BUSY = 3,       // stopping, or the engine didn't answer; try again
 };
+
+enum {
+    WGNX_CTL_IMPORT_OFF = 0,      // not open (the line says why, if it closed)
+    WGNX_CTL_IMPORT_WAITING = 1,  // open, waiting for a config
+    WGNX_CTL_IMPORT_SAVED = 2,    // a config was saved (and closed): the line names it
+    WGNX_CTL_IMPORT_FAILED = 3,   // couldn't open, or closed early: the line says why
+};
+#define WGNX_CTL_IMPORT_MINUTES 10
+// The address or message StartImport and GetImport give, with its NUL.
+#define WGNX_CTL_IMPORT_TEXT_MAX 160
 
 enum {
     WGNX_CTL_FLAG_MITM = 1,        // homebrew sockets reach the tunnel

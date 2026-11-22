@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wireguard-nx: add a config</title>
+<style>
+:root { color-scheme: light dark; --fg: #1a1a1a; --bg: #fafafa; --muted: #666; --box: #fff; --line: #ccc; --ok: #137333; --bad: #b3261e; --accent: #0b57d0; }
+@media (prefers-color-scheme: dark) { :root { --fg: #eee; --bg: #161616; --muted: #aaa; --box: #222; --line: #444; --ok: #6dd58c; --bad: #f2b8b5; --accent: #a8c7fa; } }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 40rem; padding: 1rem; font: 16px/1.45 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+h1 { font-size: 1.35rem; margin: .5rem 0 1rem; }
+p { margin: .5rem 0; }
+.muted { color: var(--muted); font-size: .9rem; }
+textarea, input, button { font: inherit; color: inherit; }
+textarea { width: 100%; min-height: 12rem; padding: .5rem; font: 14px/1.4 ui-monospace, monospace; background: var(--box); border: 1px solid var(--line); border-radius: 6px; }
+input[type=text] { width: 100%; padding: .4rem .5rem; background: var(--box); border: 1px solid var(--line); border-radius: 6px; }
+label { display: block; margin: .75rem 0 .25rem; font-weight: 600; }
+.row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .75rem 0; }
+button { padding: .55rem 1rem; border-radius: 6px; border: 1px solid var(--line); background: var(--box); cursor: pointer; }
+button.go { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: .5; }
+#result { margin: 1rem 0; padding: .75rem; border-radius: 6px; display: none; white-space: pre-wrap; }
+#result.ok { display: block; border: 1px solid var(--ok); color: var(--ok); }
+#result.bad { display: block; border: 1px solid var(--bad); color: var(--bad); }
+details { margin: 1.5rem 0; padding: .75rem; border: 1px solid var(--line); border-radius: 6px; }
+summary { cursor: pointer; font-weight: 600; }
+code#key { display: block; margin: .5rem 0; padding: .5rem; word-break: break-all; font: 15px ui-monospace, monospace; background: var(--box); border: 1px solid var(--line); border-radius: 6px; user-select: all; }
+</style>
+</head>
+<body>
+<h1>Add a WireGuard config to your Switch</h1>
+<p>Paste the config your WireGuard server gave you for the Switch, or choose the file.</p>
+<textarea id="conf" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="[Interface]
+PrivateKey = ...
+Address = ...
+
+[Peer]
+PublicKey = ...
+AllowedIPs = ...
+Endpoint = ..."></textarea>
+<div class="row">
+  <input type="file" id="file" accept=".conf,.zip,.txt,text/plain,application/zip">
+</div>
+<p class="muted">A .zip from your server works too, as does an Amnezia <code>vpn://</code> key.</p>
+<label for="name">Name on the Switch (optional)</label>
+<input type="text" id="name" placeholder="home" autocapitalize="off" autocomplete="off" spellcheck="false">
+<div class="row"><button class="go" id="send">Send to Switch</button></div>
+<div id="result"></div>
+
+<details id="own">
+<summary>Does your server ask for the Switch's public key instead?</summary>
+<p>Some servers (pfSense, or plain <code>wg</code>) don't make the Switch's keys. Give yours this public key for the Switch:</p>
+<code id="key">...</code>
+<div class="row"><button id="copy">Copy key</button><button id="tpl">Fill in a template</button></div>
+<p class="muted">Then paste the rest of the config above with no PrivateKey line, and send it: the Switch adds its own private key, which never leaves the Switch.</p>
+</details>
+
+<p class="muted">This page only works on your home network, while <b>Add config</b> is open on the Switch.</p>
+
+<script>
+"use strict";
+const base = location.pathname.replace(/\/+$/, "");
+const $ = (id) => document.getElementById(id);
+const say = (text, ok) => { const r = $("result"); r.textContent = text; r.className = ok ? "ok" : "bad"; };
+
+fetch(base + "/key").then((r) => r.ok ? r.text() : Promise.reject()).then((k) => { $("key").textContent = k.trim(); })
+  .catch(() => { $("key").textContent = "(not available: reopen Add config on the Switch)"; });
+
+const inflate = async (bytes, format) =>
+  new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format))).arrayBuffer());
+const text = (bytes) => new TextDecoder().decode(bytes);
+
+// The first .conf in a zip (Unraid's download is one), from its central directory.
+async function fromZip(buf) {
+  const b = new Uint8Array(buf), v = new DataView(buf);
+  let end = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  if (end < 0) throw new Error("That zip file looks damaged.");
+  let p = v.getUint32(end + 16, true);
+  const count = v.getUint16(end + 10, true);
+  for (let n = 0; n < count && v.getUint32(p, true) === 0x02014b50; n++) {
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true);
+    const nameLen = v.getUint16(p + 28, true), extra = v.getUint16(p + 30, true), comment = v.getUint16(p + 32, true);
+    const local = v.getUint32(p + 42, true);
+    const name = text(b.subarray(p + 46, p + 46 + nameLen));
+    if (/\.conf$/i.test(name)) {
+      const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+      const data = b.subarray(start, start + size);
+      if (method === 0) return { name, conf: text(data) };
+      if (method === 8) return { name, conf: text(await inflate(data, "deflate-raw")) };
+      throw new Error("That zip file is compressed in a way this page can't read: unzip it and choose the .conf inside.");
+    }
+    p += 46 + nameLen + extra + comment;
+  }
+  throw new Error("There's no .conf file in that zip.");
+}
+
+// An Amnezia vpn:// key: base64url of a 4-byte length and zlib-compressed JSON.
+async function fromVpnKey(s) {
+  const b64 = s.trim().slice(6).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = Uint8Array.from(atob(b64 + "===".slice((b64.length + 3) % 4)), (c) => c.charCodeAt(0));
+  let json;
+  try { json = JSON.parse(text(await inflate(raw.subarray(4), "deflate"))); } catch { json = JSON.parse(text(raw)); }
+  for (const c of json.containers || []) {
+    const awg = c.awg || c.wireguard;
+    if (awg && awg.last_config) {
+      const conf = JSON.parse(awg.last_config).config;
+      // DNS is filled in by the Amnezia app when it connects; the Switch doesn't use it.
+      if (conf) return conf.split("\n").filter((l) => !/^\s*DNS\s*=.*\$/i.test(l)).join("\n");
+    }
+  }
+  throw new Error("That vpn:// key has no AmneziaWG or WireGuard connection in it.");
+}
+
+$("file").addEventListener("change", async () => {
+  const f = $("file").files[0];
+  if (!f) return;
+  try {
+    let name = f.name, conf;
+    if (/\.zip$/i.test(f.name) || f.type === "application/zip") ({ name, conf } = await fromZip(await f.arrayBuffer()));
+    else conf = await f.text();
+    $("conf").value = conf;
+    if (!$("name").value) $("name").value = name.replace(/\.conf(\.txt)?$|\.txt$/i, "");
+    $("result").className = "";
+  } catch (e) { say(e.message || String(e), false); }
+});
+
+$("send").addEventListener("click", async () => {
+  let conf = $("conf").value;
+  if (!conf.trim()) { say("Paste a config or choose a file first.", false); return; }
+  $("send").disabled = true;
+  try {
+    if (/^\s*vpn:\/\//.test(conf)) conf = await fromVpnKey(conf);
+    const r = await fetch(base + "/conf?name=" + encodeURIComponent($("name").value.trim()), { method: "POST", body: conf, headers: { "Content-Type": "text/plain" } });
+    const msg = await r.text();
+    say(msg, r.ok);
+  } catch (e) {
+    say(e instanceof TypeError ? "The Switch didn't answer. Is Add config still open on it?" : (e.message || String(e)), false);
+  }
+  $("send").disabled = false;
+});
+
+$("copy").addEventListener("click", () => {
+  const k = $("key").textContent;
+  const done = () => { $("copy").textContent = "Copied"; setTimeout(() => { $("copy").textContent = "Copy key"; }, 2000); };
+  if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(k).then(done); return; }
+  const range = document.createRange();
+  range.selectNodeContents($("key"));
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  if (document.execCommand("copy")) done();
+});
+
+$("tpl").addEventListener("click", () => {
+  if ($("conf").value.trim() && !confirm("Replace what's in the box with a template?")) return;
+  $("conf").value = "[Interface]\n# The Switch's address in the tunnel, as you gave it to the server\nAddress = 10.0.0.2/32\n\n[Peer]\n# Name = home\n# The server's public key\nPublicKey = \n# Your server's public address or DDNS name, and its port\nEndpoint = \n# What the Switch reaches through the tunnel: the server's tunnel address, and your home network\nAllowedIPs = 10.0.0.1/32, 192.168.1.0/24\nPersistentKeepalive = 25\n";
+  $("conf").focus();
+});
+</script>
+</body>
+</html>

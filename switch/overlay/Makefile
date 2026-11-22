@@ -46,9 +46,9 @@ APP_VERSION :=	1.1.4
 
 TARGET		:=	wireguard-nx
 BUILD		:=	build
-SOURCES		:=	source
+SOURCES		:=	source ../../third_party/qrcodegen
 DATA		:=	data
-INCLUDES	:=	include ../../third_party/libtesla/include ../../native/ctl ../../crates/wgnx-ffi/include \
+INCLUDES	:=	include ../../third_party/libtesla/include ../../third_party/qrcodegen ../../native/ctl ../../crates/wgnx-ffi/include \
 			../../third_party/Atmosphere/libraries/libvapours/include
 
 NO_ICON		:=  1

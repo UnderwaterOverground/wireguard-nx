@@ -56,6 +56,7 @@ extern "C" {
 #include "runtime.hpp"
 #include "vsock.hpp"
 #include "stack_watch.hpp"
+#include "web_import.hpp"
 #include "heap_size.h"
 #include "memory.hpp"
 #include "status.hpp"
@@ -468,7 +469,7 @@ namespace ams {
             } else if (txt[0]) {
                 util::SNPrintf(out, cap, "Rename %s to %.*s, then restart the Switch.", txt, static_cast<int>(std::strlen(txt) - 4), txt);
             } else {
-                util::SNPrintf(out, cap, "No .conf in config/wireguard-nx. Copy your WireGuard config there and restart.");
+                util::SNPrintf(out, cap, "No WireGuard config yet. Open the overlay and choose Add config, or copy a .conf to config/wireguard-nx.");
             }
         }
 
@@ -916,6 +917,7 @@ namespace ams {
                     // straight to "sleep ready") and waits a bounded time.
                     g_log_udp_paused = true;
                     Log("power: leaving full awake (state %d); closing sockets", static_cast<int>(state));
+                    web_import::StopForSleep();  // its thread closes its own
                     // A reboot or power-off (ShutdownReady) never wakes, so it
                     // must not count as a failed sleep.
                     if (state != psc::PmState_ShutdownReady) WriteWholeFile(SleepingPath, "1", 1);  // removed on wake; see PassesCrashGuard
@@ -1125,6 +1127,7 @@ namespace ams {
             if (g_stop_failed) return WGNX_CTL_STOP_FAILED;
             if (!g_runtime) return WGNX_CTL_STOP_BUSY;
             Log("stop: requested from the overlay");
+            web_import::Stop();
 
             // 1. No homebrew sessions; new ones bypass us from now on.
             switch (bsd_mitm::PrepareStop(detail)) {
@@ -1185,12 +1188,21 @@ namespace ams {
 
         // wgnx:ctl SetConf, on the ctl thread: switch to another .conf and
         // make it the default for the next boot.
-        u32 SetConfForOverlay(const char *name) {
+        u32 SwitchConf(const char *name, const char *from) {
             if (g_stopping || g_stop_failed || !g_runtime || !g_engine || status::IsStopping()) return WGNX_CTL_CONF_BUSY;
-            Log("config: switching to %s (from the overlay)", name);
+            Log("config: switching to %s (%s)", name, from);
             const u32 rc = ApplyConf(name, g_engine, g_runtime);
             if (rc == WGNX_CTL_CONF_OK) SetConfigValue("conf", name);
             return rc;
+        }
+
+        u32 SetConfForOverlay(const char *name) {
+            return SwitchConf(name, "from the overlay");
+        }
+
+        // A .conf just sent from the Add config page.
+        u32 SetConfForImport(const char *name) {
+            return SwitchConf(name, "just added");
         }
 
     }
@@ -1367,6 +1379,7 @@ namespace ams {
         // the engine loop's first round), then its control service.
         status::Initialize(*rt, (mitm ? WGNX_CTL_FLAG_MITM : 0) | (g_hosts_on ? WGNX_CTL_FLAG_HOSTS : 0),
                            std::strcmp(cfg.connect_notice, "off") != 0);
+        web_import::Initialize(SetConfForImport);
         ctl::Start(StopForOverlay, SetConfForOverlay);
 
         // Engine loop on this thread; housekeeping between rounds. Re-detect
