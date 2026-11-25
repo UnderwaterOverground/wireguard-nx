@@ -1326,6 +1326,8 @@ namespace {
         r->drawString("Paste or upload your server's config there.", false, x + 20, ty, 15, r->a(Grey));
         r->drawString("This closes once one is saved, or after", false, x + 20, ty + 20, 15, r->a(Grey));
         r->drawString("10 minutes. Keep it open meanwhile.", false, x + 20, ty + 40, 15, r->a(Grey));
+        // Once a config has arrived the page clearly opens.
+        if (!g_import_text[0]) DrawLines(r, "Page won't open? Guest and public Wi-Fi often block it: connect the Switch to your phone's hotspot instead.", x + 20, ty + 70, 15, Grey, 46, 3);
     }
 
     class ImportGui : public tsl::Gui {
@@ -1350,7 +1352,7 @@ namespace {
             tsl::elm::Element *createUI() override {
                 auto *frame = new tsl::elm::OverlayFrame("WireGuard", "Add config");
                 auto *list = new tsl::elm::List();
-                list->addItem(new Drawer(DrawImport), 420);
+                list->addItem(new Drawer(DrawImport), 480);
                 frame->setContent(list);
                 return frame;
             }

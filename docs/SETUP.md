@@ -56,6 +56,11 @@ get it there.
    `config/wireguard-nx` (under the name you give, or `wg0.conf`; an
    existing file is never replaced) and used straight away.
 
+If the page won't open on your phone: hotel, café, school and guest Wi-Fi
+often stop devices on it from reaching each other. Turn on your phone's
+hotspot, connect the Switch to it, and select **Add config** again. Or
+[copy the file to the SD card](#on-the-sd-card).
+
 The page closes once a config is saved, after 10 minutes, when you leave
 **Add config** in the overlay, or when the Switch sleeps. Its address
 has a random code that changes each time, and only devices on the Switch's

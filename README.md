@@ -88,6 +88,8 @@ With the Switch on your home Wi-Fi, open Ultrahand with **L + D-pad Down + R3**,
 
 Scan the QR code with your phone, or type the address it shows into a browser on a computer on the same Wi-Fi. On that page, paste the config or choose the file, then select **Send to Switch**. A `.zip` from your server works as it is, and so does an Amnezia `vpn://` key.
 
+**Page won't open?** Hotel, café, school and guest Wi-Fi often stop devices on it from reaching each other. Turn on your phone's hotspot, connect the Switch to it, and select **Add config** again. Or copy the file to the SD card (below).
+
 The Switch checks the config, saves it in `config/wireguard-nx` on the SD card, and starts using it straight away.
 
 **Server wants the Switch's public key?** On the same page, open **Does your server ask for the Switch's public key instead?** and give your server the key shown there. Then write the rest of the config (the page has a template), leave out the `PrivateKey` line, and send it. The Switch adds its own private key, which never leaves the console.
