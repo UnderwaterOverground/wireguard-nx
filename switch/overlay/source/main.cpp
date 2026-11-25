@@ -735,9 +735,8 @@ namespace {
     }
 
     // While no peer has answered: why the first one hasn't, when that can
-    // be told, in up to 4 lines for DrawLines. `key`: also show our key.
-    bool NoAnswerHint(char *out, size_t cap, bool *key) {
-        *key = false;
+    // be told, in up to 4 lines for DrawLines.
+    bool NoAnswerHint(char *out, size_t cap) {
         for (u32 i = 0; i < g_peers_shown; i++) {
             const WgnxPeerInfo &p = g_peers[i];
             if (p.last_handshake_s != UINT32_MAX) continue;
@@ -752,13 +751,13 @@ namespace {
                 // A WireGuard server ignores what it can't accept, so these
                 // all look the same from here. With AmneziaWG, settings that
                 // differ from the server's do too.
+                // The key itself is too long to read here: Public key shows it.
                 if (g_status.flags & WGNX_CTL_FLAG_AMNEZIA)
                     std::snprintf(out, cap, "Your server (%s:%u) isn't answering. Check its port is forwarded, it has this "
-                                  "Switch's key, and the AmneziaWG settings (Jc, S1, H1...) match it:", ep, p.endpoint_port);
+                                  "Switch's key (see Public key), and your AmneziaWG settings (Jc, S1, H1...) match it.", ep, p.endpoint_port);
                 else
                     std::snprintf(out, cap, "Your server (%s:%u) isn't answering. Check its port is forwarded to it, "
-                                  "and that it has this Switch's key:", ep, p.endpoint_port);
-                *key = g_public_key[0] != 0;
+                                  "and that it has this Switch's key (see Public key below).", ep, p.endpoint_port);
                 return true;
             }
         }
@@ -891,16 +890,10 @@ namespace {
         if (g_status.state == WGNX_CTL_CONNECTING) {
             static constexpr size_t LookupLen = sizeof WGNX_CTL_LOOKUP_FAILED - 1;
             char hint[200];
-            bool with_key = false;
             const char *why = std::strncmp(g_last_error, WGNX_CTL_LOOKUP_FAILED, LookupLen) == 0 ? g_last_error
-                            : NoAnswerHint(hint, sizeof hint, &with_key) ? hint : nullptr;
+                            : NoAnswerHint(hint, sizeof hint) ? hint : nullptr;
             if (why) {
-                const int n = DrawLines(r, why, x + 20, ly, 15, White, 46, with_key ? 3 : 4);
-                if (with_key) {
-                    char key[WGNX_CTL_KEY_MAX + 4];
-                    Fit(r, g_public_key, 15, w - 40, key, sizeof key);
-                    r->drawString(key, false, x + 20, ly + n * 18 + 4, 15, r->a(Yellow));
-                }
+                DrawLines(r, why, x + 20, ly, 15, White, 46, 4);
                 return;
             }
         }
@@ -1307,7 +1300,10 @@ namespace {
         }
         r->drawString("Scan this with your phone, or open the", false, x + 20, y + 25, 15, r->a(White));
         r->drawString("address in a browser on the same Wi-Fi:", false, x + 20, y + 45, 15, r->a(White));
-        s32 ty = y + 60;
+        // The same gap above and below the code: from the text's baseline
+        // above, and to the address's cap height (about 13 px at 17) below.
+        constexpr s32 Gap = 24;
+        s32 ty = y + 45 + Gap;
         if (g_qr_ok) {
             const int n = qrcodegen_getSize(g_qr);
             const int quiet = 3, scale = std::max(1, std::min((w - 40) / (n + 2 * quiet), 200 / (n + 2 * quiet)));
@@ -1317,7 +1313,7 @@ namespace {
             for (int my = 0; my < n; my++)
                 for (int mx = 0; mx < n; mx++)
                     if (qrcodegen_getModule(g_qr, mx, my)) r->drawRect(qx + (quiet + mx) * scale, ty + (quiet + my) * scale, scale, scale, r->a(Black));
-            ty += side + 30;
+            ty += side + Gap + 13;
         } else {
             ty += 30;
         }

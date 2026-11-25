@@ -195,6 +195,19 @@ namespace ams::web_import {
             return false;
         }
 
+        // An error's "line N: ..." counted the lines the Switch put in
+        // (`added` lines, the first of them line `at`): renumber it to the
+        // line as sent.
+        void LineAsSent(char *err, size_t cap, u32 at, u32 added) {
+            if (!added || std::strncmp(err, "line ", 5) != 0) return;
+            char *end = nullptr;
+            const unsigned long n = std::strtoul(err + 5, &end, 10);
+            if (end == err + 5 || n < at) return;
+            char rest[160];
+            util::SNPrintf(rest, sizeof rest, "%s", end);
+            util::SNPrintf(err, cap, "line %lu%s", n >= at + added ? n - added : static_cast<unsigned long>(at), rest);
+        }
+
         // Saves a config sent from the page and switches to it.
         void SaveConf(int fd, const char *query, size_t query_len, char *body, size_t len) {
             if (len == 0) return RespondText(fd, 400, "That was empty: paste a config or choose a file.");
@@ -208,6 +221,7 @@ namespace ams::web_import {
             size_t n = 0;
             bool own_key = false;
             ptrdiff_t after = -1;
+            u32 added_at = 0, added = 0;  // lines the Switch put in
             if (!HasPrivateKey(body, len, &after)) {
                 u8 priv[32], pub[32];
                 if (!NewKey(priv, pub)) return RespondText(fd, 400, "The config has no PrivateKey, and the Switch couldn't make one.");
@@ -221,10 +235,18 @@ namespace ams::web_import {
                     n = static_cast<size_t>(util::SNPrintf(conf, ConfCap, "[Interface]\n%s", line));
                     std::memcpy(conf + n, body, len);
                     n += len;
+                    added_at = 1;
+                    added = 2;
                 } else {
                     std::memcpy(conf, body, static_cast<size_t>(after));
                     n = static_cast<size_t>(after);
-                    if (n > 0 && conf[n - 1] != '\n') conf[n++] = '\n';
+                    added_at = 1;
+                    for (size_t i = 0; i < n; i++) added_at += conf[i] == '\n';
+                    if (n > 0 && conf[n - 1] != '\n') {
+                        conf[n++] = '\n';
+                        added_at++;
+                    }
+                    added = 1;
                     std::memcpy(conf + n, line, static_cast<size_t>(ln));
                     n += static_cast<size_t>(ln);
                     std::memcpy(conf + n, body + after, len - static_cast<size_t>(after));
@@ -238,6 +260,7 @@ namespace ams::web_import {
             }
             char err[160];
             if (!wgnx_conf_check(conf, n, err, sizeof err)) {
+                LineAsSent(err, sizeof err, added_at, added);
                 char msg[300];
                 util::SNPrintf(msg, sizeof msg, "The Switch can't use that config: %s.", err);
                 Log("import: an upload didn't load: %s", err);
