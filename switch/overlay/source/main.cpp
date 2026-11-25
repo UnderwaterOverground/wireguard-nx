@@ -701,13 +701,16 @@ namespace {
         if (p.last_handshake_s != UINT32_MAX) {
             Ago(p.last_handshake_s, out, cap);
         } else if (p.flags & WGNX_PEER_RESOLVING) {
-            std::snprintf(out, cap, "Resolving...");
+            std::snprintf(out, cap, "Looking up its name...");
+        } else if (!p.endpoint_port && (p.flags & WGNX_PEER_ENDPOINT_NAME)) {
+            std::snprintf(out, cap, "Name not found");
         } else if (!p.endpoint_port) {
-            std::snprintf(out, cap, "Waiting for it");
+            // No Endpoint: only it can start the connection.
+            std::snprintf(out, cap, "Waits for it to connect");
         } else if (p.handshakes_unanswered >= 2) {
             std::snprintf(out, cap, "No answer (%u tries)", p.handshakes_unanswered);
         } else {
-            std::snprintf(out, cap, "No handshake");
+            std::snprintf(out, cap, "Not connected yet");
         }
     }
 
@@ -902,7 +905,9 @@ namespace {
             }
         }
         if (g_status.state == WGNX_CTL_CONNECTED && g_status.peers_up == 0) {
-            std::snprintf(line, sizeof line, "No peer has answered in the last 3 minutes.");
+            // No handshake for 3 minutes: normal when nothing uses the
+            // tunnel and there's no PersistentKeepalive.
+            std::snprintf(line, sizeof line, "It reconnects when an app uses the tunnel.");
         } else if (g_status.state == WGNX_CTL_CONNECTED) {
             std::snprintf(line, sizeof line, "%u of %u peer%s up", g_status.peers_up, g_status.peers, g_status.peers == 1 ? "" : "s");
         } else if (g_status.state == WGNX_CTL_CONNECTING && g_status.peers == 1) {
@@ -1123,7 +1128,7 @@ namespace {
                     std::snprintf(line, sizeof line, "Peers in %s. Press A for details.", g_conf_name[0] ? g_conf_name : "the .conf");
                 }
                 r->drawString(line, false, x + 20, y + 25, 15, r->a(Grey));
-                r->drawString("Green: a handshake in the last 3 minutes.", false, x + 20, y + 47, 15, r->a(Grey));
+                r->drawString("Green: connected in the last 3 minutes.", false, x + 20, y + 47, 15, r->a(Grey));
                 const u32 n = g_peers_shown;
                 if (n == 0) {
                     r->drawString("No peers configured.", false, x + 20, y + 95, 17, r->a(White));

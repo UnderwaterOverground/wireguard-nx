@@ -67,8 +67,13 @@ const say = (text, ok) => { const r = $("result"); r.textContent = text; r.class
 fetch(base + "/key").then((r) => r.ok ? r.text() : Promise.reject()).then((k) => { $("key").textContent = k.trim(); })
   .catch(() => { $("key").textContent = "(not available: reopen Add config on the Switch)"; });
 
-const inflate = async (bytes, format) =>
-  new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format))).arrayBuffer());
+// A message for the person, not the browser's own words.
+const fail = (text) => { const e = new Error(text); e.plain = true; return e; };
+const inflate = async (bytes, format) => {
+  if (typeof DecompressionStream === "undefined")
+    throw fail("This browser is too old to unpack that. Update it, or use another browser or device.");
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format))).arrayBuffer());
+};
 const text = (bytes) => new TextDecoder().decode(bytes);
 
 // The first .conf in a zip (Unraid's download is one), from its central directory.
@@ -76,7 +81,7 @@ async function fromZip(buf) {
   const b = new Uint8Array(buf), v = new DataView(buf);
   let end = -1;
   for (let i = b.length - 22; i >= Math.max(0, b.length - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
-  if (end < 0) throw new Error("That zip file looks damaged.");
+  if (end < 0) throw fail("That zip file looks damaged. Download it again.");
   let p = v.getUint32(end + 16, true);
   const count = v.getUint16(end + 10, true);
   for (let n = 0; n < count && v.getUint32(p, true) === 0x02014b50; n++) {
@@ -89,19 +94,23 @@ async function fromZip(buf) {
       const data = b.subarray(start, start + size);
       if (method === 0) return { name, conf: text(data) };
       if (method === 8) return { name, conf: text(await inflate(data, "deflate-raw")) };
-      throw new Error("That zip file is compressed in a way this page can't read: unzip it and choose the .conf inside.");
+      throw fail("This page can't open that zip file. Unzip it, then choose the .conf file inside.");
     }
     p += 46 + nameLen + extra + comment;
   }
-  throw new Error("There's no .conf file in that zip.");
+  throw fail("There's no .conf file in that zip. Check it's the one your server gave you for the Switch.");
 }
 
 // An Amnezia vpn:// key: base64url of a 4-byte length and zlib-compressed JSON.
 async function fromVpnKey(s) {
-  const b64 = s.trim().slice(6).replace(/-/g, "+").replace(/_/g, "/");
-  const raw = Uint8Array.from(atob(b64 + "===".slice((b64.length + 3) % 4)), (c) => c.charCodeAt(0));
-  let json;
-  try { json = JSON.parse(text(await inflate(raw.subarray(4), "deflate"))); } catch { json = JSON.parse(text(raw)); }
+  const broken = () => fail("That vpn:// key looks incomplete. Copy it again from the Amnezia app: it's one long line, and all of it is needed.");
+  const b64 = s.trim().slice(6).replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  let raw, json;
+  try { raw = Uint8Array.from(atob(b64 + "===".slice((b64.length + 3) % 4)), (c) => c.charCodeAt(0)); } catch { throw broken(); }
+  try { json = JSON.parse(text(await inflate(raw.subarray(4), "deflate"))); } catch (e) {
+    if (e.plain) throw e;
+    try { json = JSON.parse(text(raw)); } catch { throw broken(); }
+  }
   for (const c of json.containers || []) {
     const awg = c.awg || c.wireguard;
     if (awg && awg.last_config) {
@@ -110,7 +119,7 @@ async function fromVpnKey(s) {
       if (conf) return conf.split("\n").filter((l) => !/^\s*DNS\s*=.*\$/i.test(l)).join("\n");
     }
   }
-  throw new Error("That vpn:// key has no AmneziaWG or WireGuard connection in it.");
+  throw fail("That vpn:// key has no AmneziaWG or WireGuard connection in it. In the Amnezia app, share the connection as AmneziaWG or WireGuard.");
 }
 
 $("file").addEventListener("change", async () => {
@@ -118,12 +127,13 @@ $("file").addEventListener("change", async () => {
   if (!f) return;
   try {
     let name = f.name, conf;
+    if (/\.(png|jpe?g|heic|gif|webp)$/i.test(f.name)) throw fail("That's a picture. Choose the config file itself, or paste its text.");
     if (/\.zip$/i.test(f.name) || f.type === "application/zip") ({ name, conf } = await fromZip(await f.arrayBuffer()));
     else conf = await f.text();
     $("conf").value = conf;
     if (!$("name").value) $("name").value = name.replace(/\.conf(\.txt)?$|\.txt$/i, "");
     $("result").className = "";
-  } catch (e) { say(e.message || String(e), false); }
+  } catch (e) { say(e.plain ? e.message : "That file couldn't be read. Choose the config file your server gave you, or paste its text.", false); }
 });
 
 $("send").addEventListener("click", async () => {
@@ -132,11 +142,15 @@ $("send").addEventListener("click", async () => {
   $("send").disabled = true;
   try {
     if (/^\s*vpn:\/\//.test(conf)) conf = await fromVpnKey(conf);
-    const r = await fetch(base + "/conf?name=" + encodeURIComponent($("name").value.trim()), { method: "POST", body: conf, headers: { "Content-Type": "text/plain" } });
-    const msg = await r.text();
-    say(msg, r.ok);
+    let r;
+    try {
+      r = await fetch(base + "/conf?name=" + encodeURIComponent($("name").value.trim()), { method: "POST", body: conf, headers: { "Content-Type": "text/plain" } });
+    } catch {
+      throw fail("The Switch didn't answer. Check Add config is still open on it, and that this device is on the same Wi-Fi.");
+    }
+    say(await r.text(), r.ok);
   } catch (e) {
-    say(e instanceof TypeError ? "The Switch didn't answer. Is Add config still open on it?" : (e.message || String(e)), false);
+    say(e.plain ? e.message : "Something went wrong reading that. Paste the config's text instead.", false);
   }
   $("send").disabled = false;
 });
