@@ -166,11 +166,14 @@ page takes the edited text).
 <details>
 <summary><b>UniFi gateways</b></summary>
 
-1. **Settings → VPN → VPN Server**, create a **WireGuard** server.
-2. **Add Client**, name it, download its configuration file, and then
-   select **Add** (otherwise the server never learns about it).
+1. **Settings → VPN → VPN Server → Create VPN Server**, type
+   **WireGuard**.
+2. **Add Client**, name it, and download its configuration file. Then add
+   the client and select **Apply Changes**: until you do, the server
+   doesn't know the Switch and turns it away.
 3. If your gateway's WAN address isn't your public one, or you use DDNS,
-   set the server's alternate address so the config's Endpoint is right.
+   turn on **Use Alternate Address for Clients** and enter your public
+   address or DDNS name, so the config's Endpoint is right.
 </details>
 
 <details>
@@ -188,22 +191,25 @@ page takes the edited text).
 <details>
 <summary><b>Fritz!Box</b></summary>
 
-1. You need a MyFRITZ! account (**Internet → MyFRITZ! Account**).
+1. The Fritz!Box needs a MyFRITZ! account (**Internet → MyFRITZ!
+   Account**) or a DynDNS name (**Internet → Permit Access → DynDNS**),
+   and a public IPv4 address or IPv6 from your provider.
 2. **Internet → Permit Access → VPN (WireGuard)** → **Add WireGuard
-   Connection** → **Connect a single device**, name it, and confirm on the
-   box if asked.
-3. **Download Settings** gives the `.conf`. Its Endpoint is your
-   `myfritz.net` name. Its `AllowedIPs` usually sends everything through
+   Connection** → **Connect a single device**, then follow the steps:
+   name it, and confirm on the box if asked.
+3. **Download Settings** gives the `.conf`. Its Endpoint is your MyFRITZ!
+   (or DynDNS) name. Its `AllowedIPs` usually sends everything through
    the Fritz!Box; that works, or narrow it to your home network.
 </details>
 
 <details>
-<summary><b>MikroTik (RouterOS 7)</b></summary>
+<summary><b>MikroTik (RouterOS 7.12 or later)</b></summary>
 
 1. Add the peer with `private-key=auto` and set its `client-address` and
    `client-endpoint` (your public address or DDNS name: without it, the
    config has no Endpoint).
-2. `/interface/wireguard/peers/show-client-config` prints the config;
+2. `/interface/wireguard/peers/show-client-config` prints the config
+   (and a QR code: from RouterOS 7.21, add `show-sensitive` for that);
    copy the text.
 </details>
 
