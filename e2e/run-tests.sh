@@ -109,9 +109,14 @@ if wgnx up --conf /state/roam.conf --port 41651 --echo-test "$SERVER_IP" >/dev/n
 # 12. Several peers: echo reaches the second server too.
 if wgnx up --conf /state/client.conf --port 41646 --echo-test "$PEER2_IP" >/dev/null 2>&1; then pass "second peer"; else fail "second peer"; fi
 
-# 13. No Endpoint: the server's keepalive finds us.
+# 13. No Endpoint: the server finds us. Its keepalive alone can take over a
+# minute (a server that's long had no answer only retries now and then), so
+# it's sent a ping each second. If it still holds a session from an earlier
+# run, it sends on that (which a fresh client rightly ignores) and starts a
+# new handshake 15 s after its last reply, as WireGuard does: allow 30 s.
 bg noep up --conf /state/noep.conf --port 41649
-if wait_handshake noep 20 && peer ping -c 3 -W 2 10.7.0.7 >/dev/null; then pass "endpoint-less peer contacted by the server"; else fail "endpoint-less peer contacted by the server"; fi
+for _ in $(seq 30); do peer ping -c 1 -W 1 10.7.0.7 >/dev/null 2>&1 && break; done
+if wait_handshake noep 5 && peer ping -c 3 -W 2 10.7.0.7 >/dev/null; then pass "endpoint-less peer contacted by the server"; else fail "endpoint-less peer contacted by the server"; fi
 stop_bg noep
 
 # 14. A broken conf: a clear error, and the shim stays out of the way.
