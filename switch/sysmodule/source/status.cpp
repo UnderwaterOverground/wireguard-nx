@@ -160,8 +160,15 @@ namespace ams::status {
             CopySafe(g_last_error, sizeof g_last_error, msg);
             // What was running before (if anything) keeps running.
         }
+        // Ultrahand shows about 120 characters of a toast and cuts the rest,
+        // so a longer one points to the overlay, which shows it in full.
         char text[220];
-        util::SNPrintf(text, sizeof text, "%s", g_last_error);
+        if (std::strlen(g_last_error) <= 118) util::SNPrintf(text, sizeof text, "%s", g_last_error);
+        else {
+            char safe[41];
+            CopySafe(safe, sizeof safe, name);
+            util::SNPrintf(text, sizeof text, "The Switch can't use %s. Open the WireGuard overlay to see why.", safe);
+        }
         Toast(ConfigNotifyPath, "WireGuard: config error", text, ConfigToastMs);
     }
 
