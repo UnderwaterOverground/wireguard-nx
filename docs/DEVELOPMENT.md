@@ -15,7 +15,7 @@ machine, without a console), and what we learned along the way.
 | `native/runtime` | C++ runtime: runs the engine on its own thread for multi-threaded callers |
 | `native/vsock` | Socket virtualization. It decides per socket between the real stack and the tunnel (`IsTunnel`: our addresses and every peer's AllowedIPs, minus the local network), splits poll/select, and handles blocking semantics. The MITM is built on it. |
 | `native/interpose` | `libwgnx_interpose`: runs unmodified programs through `native/vsock` (DYLD on macOS, LD_PRELOAD on Linux), plus `vsock-test` |
-| `switch/sysmodule` | The boot2 sysmodule (libstratosphere): engine, `bsd:u` MITM (plus `bsd:s` for sys-ftpd), the hosts file for peer names, the `wgnx:ctl` status service, sleep handling and the crash guard |
+| `switch/sysmodule` | The boot2 sysmodule (libstratosphere): engine, `bsd:u` and `bsd:s` MITM (homebrew, and sys-ftpd if asked), the hosts file for peer names, the `wgnx:ctl` status service, sleep handling and the crash guard |
 | `switch/overlay` | Tesla/Ultrahand overlay: status, pause switch, stop/start, peers with details, config picker |
 | `switch/app` | `wgnx-app.nro`: the engine in a homebrew app, with status, an echo self-test and a crypto benchmark (developer tool) |
 | `switch/speedtest` | `speedtest.nro`: throughput, socket call costs and SD card writes through the sysmodule, against `tools/speedtest-server.py` (developer tool) |

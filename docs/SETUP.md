@@ -374,6 +374,7 @@ Config page switches `.conf` files at once).
 | `update_check` | `on` | `off` stops checking GitHub for a newer release at boot (as does the overlay switch) |
 | `mitm` | `homebrew` | Which programs can reach the tunnel: `homebrew`, `off`, or `homebrew,sys-ftpd` (see below) |
 | `mitm_titles` | none | Title IDs of home-screen forwarders that aren't found automatically, up to 16 (see below) |
+| `mitm_bsd_s` | `on` | `off` stops serving homebrew that uses the system's socket service rather than the usual one, as sphaira and SwitchWave do; those apps then can't reach the tunnel. Try it only if system features misbehave with wireguard-nx on. |
 | `mitm_tls` | `on` | `off` stops passing homebrew's secure (HTTPS) connections through wireguard-nx. HTTPS to tunnel addresses then fails, but everything else keeps working. Try it if an app's HTTPS stops working with wireguard-nx on. |
 | `overlay_budget_kb` | `320` | Memory for tunnel sockets, shared by all apps (128–384). Raise it only if apps report "no buffer space". |
 | `log_udp` | none | Send the log to `ip:port` over UDP (a tunnel address works from anywhere) |
@@ -403,7 +404,7 @@ this off.
 
 With `mitm=homebrew,sys-ftpd`, the sys-ftpd sysmodule is also reachable on
 the Switch's tunnel address, e.g. `ftp://10.253.0.2:5000`. This costs about
-70 KB more memory, and wireguard-nx restarts sys-ftpd once at boot to take
+50 KB more memory, and wireguard-nx restarts sys-ftpd once at boot to take
 it over. FTP on the local network keeps working as before.
 
 sys-ftpd itself has two limits, with or without wireguard-nx:
