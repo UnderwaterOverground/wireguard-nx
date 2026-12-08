@@ -467,6 +467,15 @@ pub unsafe extern "C" fn wgnx_net_tcp_connect(e: *mut WgnxEngine, dst: *const Wg
     with_net(e, |n| n.tcp_connect(dst).map(|id| id as i32).unwrap_or_else(err))
 }
 
+/// [`wgnx_net_tcp_connect`] from `local_port` (0: an ephemeral one), for a
+/// socket the app bound first. WGNX_EADDRINUSE if that port already has a
+/// connection to `dst`.
+#[no_mangle]
+pub unsafe extern "C" fn wgnx_net_tcp_connect_from(e: *mut WgnxEngine, local_port: u16, dst: *const WgnxAddr) -> i32 {
+    let Some(dst) = to_sockaddr(&*dst) else { return WGNX_EINVAL };
+    with_net(e, |n| n.tcp_connect_from(local_port, dst).map(|id| id as i32).unwrap_or_else(err))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn wgnx_net_tcp_listen(e: *mut WgnxEngine, port: u16, backlog: u32) -> i32 {
     with_net(e, |n| n.tcp_listen(port, backlog as usize).map(|id| id as i32).unwrap_or_else(err))

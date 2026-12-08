@@ -207,6 +207,9 @@ size_t wgnx_engine_peers(WgnxEngine *e, WgnxPeerInfo *out, size_t max);
 #define WGNX_HUP 4u
 
 int32_t wgnx_net_tcp_connect(WgnxEngine *e, const WgnxAddr *dst);
+// The same from local_port, the port the socket was bound to (0: any).
+// WGNX_EADDRINUSE if that port already has a connection to dst.
+int32_t wgnx_net_tcp_connect_from(WgnxEngine *e, uint16_t local_port, const WgnxAddr *dst);
 int32_t wgnx_net_tcp_listen(WgnxEngine *e, uint16_t port, uint32_t backlog);
 int32_t wgnx_net_tcp_accept(WgnxEngine *e, int32_t id, WgnxAddr *peer);
 int32_t wgnx_net_send(WgnxEngine *e, int32_t id, const uint8_t *data, size_t len);
