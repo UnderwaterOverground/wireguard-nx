@@ -125,6 +125,8 @@ Download and extract the newer ZIP, copy its files to the same places on your SD
 
 Add your PC by its WireGuard peer name or an IP reachable through the tunnel. **Using a name works better**, because Moonlight otherwise treats private IPs as local and sends packets large enough to require fragmentation.
 
+Type it in rather than picking your PC from the ones Moonlight finds on your network. A PC picked there is saved with its home network address, which only works away from home if your `AllowedIPs` include your home network, and never gets the smaller packets a name gives. If that's how you added it, remove the PC in Moonlight and add it again by typing its name.
+
 These are the bitrates I found reliable at 60 FPS, tested against full-screen moving noise:
 
 | Resolution | Added by name | Added by private IP |
