@@ -11,8 +11,8 @@
 # Which .conf to use. Default: the only one in this folder, else wg0.conf.
 # conf=wg0.conf
 # Which programs' sockets can reach the tunnel: homebrew (default), off, or
-# homebrew,sys-ftpd to also serve sys-ftpd on the console's tunnel address
-# (restarts sys-ftpd once at boot; about 50 KB more memory).
+# homebrew,sys-ftpd to also serve sys-ftpd or ftpsrv on the console's tunnel
+# address (restarts it once at boot; about 50 KB more memory).
 # mitm=homebrew
 # Homebrew that uses the system's socket service (bsd:s), such as sphaira and
 # SwitchWave, can reach the tunnel too. off leaves that service alone (those

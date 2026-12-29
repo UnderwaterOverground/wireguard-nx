@@ -333,7 +333,7 @@ and anyone with it can join your network as the Switch.
   - Close homebrew apps first. Stop is refused while one has sockets through
     wireguard-nx, because closing them would break the app. It's also
     refused for a moment around sleep and wake.
-  - With `mitm=homebrew,sys-ftpd`, stopping restarts sys-ftpd, which drops
+  - With `mitm=homebrew,sys-ftpd`, stopping restarts sys-ftpd or ftpsrv, which drops
     any FTP connection.
   - Start works whether or not the boot setting is on, but not while
     `config/wireguard-nx/disabled` exists.
@@ -372,7 +372,7 @@ Config page switches `.conf` files at once).
 | `aliases` | `on` | `off` writes peers' real private addresses to the hosts file, not stand-ins (see [Using it](#using-it)) |
 | `connect_notice` | `on` | `off` turns off the "Connected" toast at boot (as does the overlay switch) |
 | `update_check` | `on` | `off` stops checking GitHub for a newer release at boot (as does the overlay switch) |
-| `mitm` | `homebrew` | Which programs can reach the tunnel: `homebrew`, `off`, or `homebrew,sys-ftpd` (see below) |
+| `mitm` | `homebrew` | Which programs can reach the tunnel: `homebrew`, `off`, or `homebrew,sys-ftpd` to add sys-ftpd or ftpsrv (see below) |
 | `mitm_titles` | none | Title IDs of home-screen forwarders that aren't found automatically, up to 16 (see below) |
 | `mitm_bsd_s` | `on` | `off` stops serving homebrew that uses the system's socket service rather than the usual one, as sphaira and SwitchWave do; those apps then can't reach the tunnel. Try it only if system features misbehave with wireguard-nx on. |
 | `mitm_tls` | `on` | `off` stops passing homebrew's secure (HTTPS) connections through wireguard-nx. HTTPS to tunnel addresses then fails, but everything else keeps working. Try it if an app's HTTPS stops working with wireguard-nx on. |
@@ -400,12 +400,14 @@ with their IDs; when a forwarder uses the tunnel, the log shows its ID
 changing it. The log shows which IDs were accepted. `mitm=off` turns all of
 this off.
 
-### FTP through the tunnel (sys-ftpd)
+### FTP through the tunnel (sys-ftpd, ftpsrv)
 
 With `mitm=homebrew,sys-ftpd`, the sys-ftpd sysmodule is also reachable on
-the Switch's tunnel address, e.g. `ftp://10.253.0.2:5000`. This costs about
-50 KB more memory, and wireguard-nx restarts sys-ftpd once at boot to take
-it over. FTP on the local network keeps working as before.
+the Switch's tunnel address, e.g. `ftp://10.253.0.2:5000`. The same setting
+covers ftpsrv's sysmodule (sys-ftp), on whatever port its own config sets.
+This costs about 50 KB more memory, and wireguard-nx restarts the FTP
+sysmodule once at boot to take it over. FTP on the local network keeps
+working as before.
 
 sys-ftpd itself has two limits, with or without wireguard-nx:
 - **Speed:** about 11–14 Mbit/s on the local network and less through the
@@ -416,7 +418,7 @@ sys-ftpd itself has two limits, with or without wireguard-nx:
 For big transfers, the ftpd homebrew app is much faster. It reaches the
 tunnel with the default `mitm=homebrew`.
 
-Serving sys-ftpd also uses extra system sessions, which every sysmodule
+Serving an FTP sysmodule also uses extra system sessions, which every sysmodule
 shares. On consoles running many sysmodules, other homebrew (such as
 Moonlight) may be unable to connect while it's on. If that happens, go back
 to `mitm=homebrew`.
