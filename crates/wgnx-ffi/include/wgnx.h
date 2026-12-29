@@ -221,6 +221,9 @@ int32_t wgnx_net_udp_recvfrom(WgnxEngine *e, int32_t id, uint8_t *buf, size_t le
 uint32_t wgnx_net_readiness(WgnxEngine *e, int32_t id);
 // Bytes of overlay socket buffers in use (TCP buffers, queued datagrams).
 size_t wgnx_net_buffer_usage(WgnxEngine *e);
+// Tunnel TCP sockets: those apps hold, and closed ones still saying goodbye
+// with the bytes of buffers they keep until done.
+void wgnx_net_tcp_stats(WgnxEngine *e, size_t *open, size_t *closing, size_t *closing_bytes);
 // Most bytes of overlay socket buffers allowed at once (new TCP connections
 // get smaller buffers as it fills; past it they fail with WGNX_ENOBUFS).
 void wgnx_net_set_budget(WgnxEngine *e, size_t bytes);

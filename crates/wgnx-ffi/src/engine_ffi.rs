@@ -557,6 +557,14 @@ pub unsafe extern "C" fn wgnx_net_buffer_usage(e: *mut WgnxEngine) -> usize {
     (*e).engine.net().buffer_usage()
 }
 
+/// Tunnel TCP sockets: those apps hold, and closed ones still saying
+/// goodbye with the bytes of buffers they keep until done.
+#[no_mangle]
+pub unsafe extern "C" fn wgnx_net_tcp_stats(e: *mut WgnxEngine, open: *mut usize, closing: *mut usize, closing_bytes: *mut usize) {
+    let s = (*e).engine.net().tcp_stats();
+    (*open, *closing, *closing_bytes) = (s.open, s.closing, s.closing_bytes);
+}
+
 /// Sets the overlay socket buffer budget (bytes; see Netstack::set_budget).
 #[no_mangle]
 pub unsafe extern "C" fn wgnx_net_set_budget(e: *mut WgnxEngine, bytes: usize) {
