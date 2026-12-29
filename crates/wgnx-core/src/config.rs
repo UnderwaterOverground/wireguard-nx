@@ -502,7 +502,12 @@ fn host_from_comment(comment: &str) -> Option<Result<HostLine, ()>> {
     if name.parse::<Ipv4Addr>().is_ok() {
         return Some(Err(()));
     }
-    let name = normalize_name(name);
+    // A DNS name keeps its dots (an HTTPS service's certificate names it
+    // whole); anything else ("Gaming PC") becomes a one-label name.
+    let name = match dns_name(name) {
+        Some(n) if n.contains('.') => n,
+        _ => normalize_name(name),
+    };
     if name.is_empty() {
         return Some(Err(()));
     }
@@ -695,6 +700,11 @@ mod tests {
         assert_eq!(c.hosts, [("nas".to_string(), "10.0.0.9".parse().unwrap())]);
         assert_eq!(c.dns, ["10.0.0.1".parse::<IpAddr>().unwrap(), "fd00::53".parse().unwrap()]);
         assert_eq!(host_from_comment(" Host = gaming-pc"), Some(Ok(HostLine::Lookup("gaming-pc".into()))));
+        assert_eq!(
+            host_from_comment(" Host = Jellyfin.Home.Lan 192.168.20.10"),
+            Some(Ok(HostLine::Addr("jellyfin.home.lan".into(), Ipv4Addr::new(192, 168, 20, 10))))
+        );
+        assert_eq!(host_from_comment(" Host = Gaming PC 192.168.1.50"), Some(Ok(HostLine::Addr("gaming-pc".into(), Ipv4Addr::new(192, 168, 1, 50)))));
         assert_eq!(host_from_comment(" Host = -x.lan"), Some(Err(())));
         assert_eq!(host_from_comment(" Host = a..b"), Some(Err(())));
         assert_eq!(dns_name(&"a".repeat(64)), None);
