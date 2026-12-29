@@ -123,8 +123,9 @@ PersistentKeepalive = 25
   wg-easy's `### Client: name` are understood too. Names are lowercased and
   spaces become `-`.
 - `DNS`, `MTU`, `ListenPort` and the `PostUp`-style lines of wg-quick are
-  accepted; `DNS` and the scripts are ignored. Several `[Peer]` sections
-  work, as do IPv6 addresses inside the tunnel.
+  accepted; the scripts are ignored. `DNS` servers are only asked about
+  the names you list with `# Host` (see [Using it](#using-it)). Several
+  `[Peer]` sections work, as do IPv6 addresses inside the tunnel.
 
 ### On common servers
 
@@ -299,6 +300,19 @@ and anyone with it can join your network as the Switch.
   home network, the same way. The address must be inside a peer's
   `AllowedIPs`, and the name must not be a peer's; otherwise the log says
   why it was skipped.
+- **Names your server's DNS knows:** a `# Host = jellyfin.home.lan` line
+  with no address is looked up through the config's `DNS =` server, over
+  the tunnel, and written to the hosts file the same way. Homebrew then
+  reaches `jellyfin.home.lan` (and `jellyfin`) by name, HTTPS included.
+  - `DNS =` must be an IPv4 address inside a peer's `AllowedIPs` (with
+    several, they're asked in order), and the address it answers must be
+    too.
+  - Only listed names are looked up this way; any other name is looked up
+    on the Switch's current network as usual. Up to 16 names.
+  - The address is asked for again before its TTL runs out (kept for at
+    least a minute and at most an hour), and right away when the tunnel
+    comes back. If the server stops answering, the last address stays
+    until it expires; the log says when a name couldn't be looked up.
   - Atmosphère's Nintendo blocking is left alone, and names containing
     "nintendo" are never added.
   - If there's no hosts file, names stay off. wireguard-nx never creates

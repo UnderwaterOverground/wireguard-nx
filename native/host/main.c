@@ -32,7 +32,7 @@ static int g_handshakes;
 
 static void on_event(void *ctx, const WgnxEvent *ev) {
     (void)ctx;
-    static const char *names[] = {"log", "addresses", "peers", "error", "resolve", "handshake", "peer-lost"};
+    static const char *names[] = {"log", "addresses", "peers", "error", "resolve", "handshake", "peer-lost", "hosts"};
     const char *name = ev->kind < sizeof names / sizeof *names ? names[ev->kind] : "?";
     if (ev->kind == WGNX_EVENT_HANDSHAKE) g_handshakes++;
     printf("[event] %s value=%u %s\n", name, ev->value, ev->text);

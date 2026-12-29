@@ -678,6 +678,7 @@ namespace ams {
                 case WGNX_EVENT_RESOLVE: return "resolve";
                 case WGNX_EVENT_HANDSHAKE: return "handshake";
                 case WGNX_EVENT_PEER_LOST: return "peer-lost";
+                case WGNX_EVENT_HOSTS: return "hosts";
                 default: return "log";
             }
         }
@@ -786,6 +787,9 @@ namespace ams {
         constinit bool g_hosts_on = true;
         constinit bool g_aliases_on = true;
         constinit std::atomic<bool> g_hosts_due = false;  // Collect() ran; Write() pending
+        // A looked-up # Host name changed (WGNX_EVENT_HOSTS, which can arrive
+        // on a MITM thread): the engine loop runs Collect() for it.
+        constinit std::atomic<bool> g_hosts_collect_due = false;
 
         // Loads config/wireguard-nx/<name> into the engine (directly at boot,
         // through the runtime once it runs), tells the MITM and the hosts
@@ -1367,6 +1371,7 @@ namespace ams {
         // Events arrive with the runtime lock held.
         WgnxDriver *driver = wgnx_driver_new(engine, [](void *, const WgnxEvent *ev) {
             if (ev->kind == WGNX_EVENT_RESOLVE) QueueResolve(*ev);
+            else if (ev->kind == WGNX_EVENT_HOSTS) g_hosts_collect_due = true;  // the engine logged why
             else Log("%s: %s (%u)", EventName(ev->kind), ev->text, ev->value);
             status::OnEvent(*ev);
         }, engine);
@@ -1477,6 +1482,7 @@ namespace ams {
             static WgnxPeerInfo peers[WGNX_CTL_MAX_PEERS];  // 2.5 KB: static, not stack
             status::SetPeers(peers, wgnx_engine_peers(engine, peers, WGNX_CTL_MAX_PEERS));
             ApplyResolved(engine);
+            if (g_hosts_collect_due.exchange(false) && g_hosts_on) g_hosts_due = hosts::Collect(engine, g_aliases_on) || g_hosts_due.load();
             // Whole-heap use (Rust, C++, C), sampled every round; the Rust
             // peak below is exact.
             const size_t heap_free = init::GetAllocator()->GetTotalFreeSize();

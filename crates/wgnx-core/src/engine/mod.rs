@@ -9,6 +9,7 @@
 //! both ways), endpoints and roaming, PersistentKeepalive, the "no answer
 //! for 15 s: handshake again" rule, and per-peer statistics.
 
+pub mod dns;
 pub mod packet;
 
 use alloc::collections::{BTreeMap, VecDeque};
@@ -52,6 +53,9 @@ pub enum Event {
     /// Data went unanswered for [`NO_RESPONSE_REKEY`]: the session was
     /// dropped and a new handshake starts.
     PeerLost { peer: usize },
+    /// A looked-up `# Host` name got, changed or lost its address: the
+    /// hosts file wants rewriting from [`Engine::hosts`].
+    HostsChanged,
 }
 
 /// WireGuard's default interface MTU.
@@ -146,6 +150,8 @@ pub struct Engine {
     self_name: Option<String>,
     /// `# Host =` names the tunnel reaches, for the hosts file.
     extra_hosts: Vec<(Ipv4Addr, String)>,
+    /// `# Host = name` lines without an address, looked up over the tunnel.
+    dns: dns::Resolver,
     configured: bool,
     /// In .conf order; `PeerId(i + 1)`.
     peers: Vec<Peer>,
@@ -184,6 +190,7 @@ impl Engine {
             listen_port: None,
             self_name: None,
             extra_hosts: Vec::new(),
+            dns: dns::Resolver::new(),
             configured: false,
             peers: Vec::new(),
             awg: None,
@@ -276,6 +283,7 @@ impl Engine {
                 self.extra_hosts.push((ip, name));
             }
         }
+        self.configure_lookups(cfg.lookups, &cfg.dns, now);
         self.configured = true;
         self.events.push_back(Event::Addresses(self.addresses.clone()));
         self.events.push_back(Event::Peers(self.peers.len()));
@@ -366,6 +374,7 @@ impl Engine {
         for (a, name) in &self.extra_hosts {
             out.push((*a, name.as_str()));
         }
+        out.extend(self.dns.answers(self.now));
         out
     }
 
@@ -431,6 +440,9 @@ impl Engine {
                 t = t.min(at);
             }
         }
+        if let Some(at) = self.dns.next_deadline() {
+            t = t.min(at);
+        }
         t
     }
 
@@ -442,6 +454,13 @@ impl Engine {
         }
         self.tick();
         self.pump();
+        if self.dns.active() {
+            self.dns_input();
+            if self.dns.on_timer(&mut self.net, now) {
+                self.pump();
+            }
+            self.dns_changed();
+        }
         if now >= self.last_trim + TRIM_INTERVAL {
             self.last_trim = now;
             self.net.trim();
@@ -455,6 +474,10 @@ impl Engine {
         self.now = now;
         self.handle_wg(data, src);
         self.pump();
+        if self.dns.active() {
+            self.dns_input();
+            self.dns_changed();
+        }
     }
 
     /// The underlying network came back or changed (Wi-Fi after a wake, a
@@ -470,6 +493,7 @@ impl Engine {
                 self.kick(i);
             }
         }
+        self.dns.network_up(now);
         self.pump();
     }
 
@@ -485,6 +509,63 @@ impl Engine {
         p.no_endpoint_logged = false;
         self.kick(peer);
         self.pump();
+    }
+
+    // ---- looked-up host names ----------------------------------------------
+
+    /// The `# Host = name` lines and `DNS =` servers of a new config. Only
+    /// IPv4 servers the tunnel reaches can be asked; names already taken
+    /// by a peer or a `# Host = name a.b.c.d` line keep that address.
+    fn configure_lookups(&mut self, lookups: Vec<String>, dns: &[IpAddr], now: Instant) {
+        let mut names = Vec::new();
+        for name in lookups {
+            let taken = self.self_name.as_deref() == Some(name.as_str())
+                || self.peers.iter().any(|p| p.name == name)
+                || self.extra_hosts.iter().any(|(_, n)| *n == name);
+            if taken {
+                self.events.push_back(Event::Log(format!("Host {name}: already named in the config; not looking it up")));
+            } else if names.len() == dns::MAX_LOOKUPS {
+                self.events.push_back(Event::Log(format!("Host {name}: only {} names are looked up; left out", dns::MAX_LOOKUPS)));
+            } else {
+                names.push(name);
+            }
+        }
+        let mut servers = Vec::new();
+        if !names.is_empty() {
+            for ip in dns {
+                match ip {
+                    IpAddr::V4(v4) if self.route(*ip).is_some() => servers.push(*v4),
+                    IpAddr::V4(_) => self.events.push_back(Event::Log(format!("DNS {ip} isn't in any peer's AllowedIPs; not asking it for Host names"))),
+                    IpAddr::V6(_) => self.events.push_back(Event::Log(format!("DNS {ip}: only IPv4 servers are asked for Host names"))),
+                }
+            }
+            if servers.is_empty() {
+                self.events.push_back(Event::Log(format!(
+                    "Host {}: no DNS = server the tunnel reaches, so it can't be looked up",
+                    names.join(", ")
+                )));
+            } else {
+                let list: Vec<String> = servers.iter().map(|s| format!("{s}")).collect();
+                self.events.push_back(Event::Log(format!("looking up {} through DNS {}", names.join(", "), list.join(", "))));
+            }
+        }
+        self.dns.configure(names, servers, &mut self.net, now);
+        self.dns_changed();
+    }
+
+    /// Replies that have arrived for the lookups.
+    fn dns_input(&mut self) {
+        let peers = &self.peers;
+        let routed = |ip: Ipv4Addr| peers.iter().any(|p| p.allowed_ips.iter().any(|pre| pre.contains(IpAddr::V4(ip))));
+        if self.dns.on_input(&mut self.net, self.now, &routed) {
+            self.pump();
+        }
+    }
+
+    fn dns_changed(&mut self) {
+        if self.dns.take_changed() {
+            self.events.push_back(Event::HostsChanged);
+        }
     }
 
     // ---- plumbing --------------------------------------------------------
@@ -676,6 +757,7 @@ impl Engine {
             if hs.is_some() && hs != p.last_handshake {
                 p.last_handshake = hs;
                 self.events.push_back(Event::Handshake { peer: i });
+                self.dns.retry_unanswered(self.now);
             }
         }
         for (wg, pkts) in res.to_local {
@@ -783,7 +865,7 @@ mod tests {
     }
 
     fn conf_awg(private: [u8; 32], addr: &str, peers: Vec<PeerConf>, awg: awg::Params) -> WgConfig {
-        WgConfig { interface: Interface { private_key: private, addresses: alloc::vec![prefix(addr)], listen_port: None, mtu: None, name: None, awg }, peers, hosts: Vec::new() }
+        WgConfig { interface: Interface { private_key: private, addresses: alloc::vec![prefix(addr)], listen_port: None, mtu: None, name: None, awg }, peers, hosts: Vec::new(), lookups: Vec::new(), dns: Vec::new() }
     }
 
     fn awg_params() -> awg::Params {
@@ -1248,6 +1330,50 @@ mod tests {
         assert_eq!(info.ipv4, Some("10.7.0.1".parse().unwrap()));
         let unconfigured = Engine::new(p.now, Duration::ZERO);
         assert!(!unconfigured.is_configured() && unconfigured.routes().is_empty());
+    }
+
+    #[test]
+    fn host_lines_without_an_address_are_looked_up_through_the_tunnel() {
+        let mut p = Pair::client_server();
+        let mut c = conf(A_PRIV, "10.7.0.2/24", alloc::vec![peer(B_PRIV, "server", &["10.7.0.1/32", "10.123.0.0/24"], ep(B_ADDR), None)]);
+        c.lookups = alloc::vec!["jellyfin.home.lan".into(), "server".into()];
+        c.dns = alloc::vec!["192.168.9.53".parse().unwrap(), "10.7.0.1".parse().unwrap()];
+        // The server side answers DNS on its tunnel address.
+        let ns = p.b.net().udp_bind(53).unwrap();
+        p.a.reload(c, p.now);
+        let logs: Vec<String> = Pair::events(&mut p.a).into_iter().filter_map(|e| if let Event::Log(m) = e { Some(m) } else { None }).collect();
+        assert!(logs.iter().any(|m| m.contains("192.168.9.53") && m.contains("AllowedIPs")), "{logs:?}");
+        assert!(logs.iter().any(|m| m.contains("Host server") && m.contains("already named")), "{logs:?}");
+        p.shuttle();
+        p.advance(Duration::from_millis(10));
+        let mut buf = [0u8; 512];
+        let mut answered = false;
+        for _ in 0..50 {
+            if let Ok((n, from)) = p.b.net().udp_recv_from(ns, &mut buf) {
+                let mut r = buf[..n].to_vec();
+                assert!(r.windows(9).any(|w| w == b"\x08jellyfin"), "query names jellyfin");
+                r[2] = 0x81;
+                r[3] = 0x80;
+                r[7] = 1;
+                r.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 1, 44, 0, 4, 10, 123, 0, 5]);
+                p.b.net().udp_send_to(ns, &r, from).unwrap();
+                p.b.flush(p.now);
+                p.shuttle();
+                answered = true;
+                break;
+            }
+            p.advance(Duration::from_millis(100));
+        }
+        assert!(answered, "no query reached the tunnel's DNS server");
+        assert!(Pair::events(&mut p.a).contains(&Event::HostsChanged));
+        assert!(p.a.hosts().contains(&("10.123.0.5".parse().unwrap(), "jellyfin.home.lan")));
+        // Asked again after 3/4 of the 300 s TTL, kept until it expires.
+        p.advance(Duration::from_secs(299));
+        assert!(p.b.net().udp_recv_from(ns, &mut buf).is_ok(), "refreshed before expiry");
+        assert!(p.a.hosts().contains(&("10.123.0.5".parse().unwrap(), "jellyfin.home.lan")));
+        p.advance(Duration::from_secs(2));
+        assert!(!p.a.hosts().iter().any(|(_, n)| *n == "jellyfin.home.lan"));
+        assert!(Pair::events(&mut p.a).contains(&Event::HostsChanged));
     }
 
     #[test]

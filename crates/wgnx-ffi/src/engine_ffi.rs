@@ -38,6 +38,7 @@ pub const WGNX_EVENT_ERROR: u32 = 3;
 pub const WGNX_EVENT_RESOLVE: u32 = 4;
 pub const WGNX_EVENT_HANDSHAKE: u32 = 5;
 pub const WGNX_EVENT_PEER_LOST: u32 = 6;
+pub const WGNX_EVENT_HOSTS: u32 = 7;
 
 #[repr(C)]
 pub struct WgnxEvent {
@@ -240,6 +241,7 @@ pub unsafe extern "C" fn wgnx_engine_poll_event(e: *mut WgnxEngine, out: *mut Wg
         }
         Event::Handshake { peer } => (WGNX_EVENT_HANDSHAKE, peer as u32, peer_name(&e.engine, peer)),
         Event::PeerLost { peer } => (WGNX_EVENT_PEER_LOST, peer as u32, peer_name(&e.engine, peer)),
+        Event::HostsChanged => (WGNX_EVENT_HOSTS, 0, String::new()),
     };
     e.event_text = text.into_bytes();
     e.event_text.retain(|&b| b != 0);
@@ -343,8 +345,9 @@ pub unsafe extern "C" fn wgnx_engine_routes(e: *mut WgnxEngine, out: *mut WgnxPr
     put_prefixes(&(*e).engine.routes(), out, cap)
 }
 
-/// Writes "a.b.c.d name\n" for this interface (if named) and every named
-/// peer with an IPv4 /32 AllowedIP, NUL-terminated and truncated to cap.
+/// Writes "a.b.c.d name\n" for this interface (if named), every named
+/// peer with an IPv4 /32 AllowedIP, each `# Host` line and each looked-up
+/// `# Host` name that has an address, NUL-terminated and truncated to cap.
 /// Returns the full length (like snprintf).
 #[no_mangle]
 pub unsafe extern "C" fn wgnx_engine_hosts(e: *mut WgnxEngine, buf: *mut c_char, cap: usize) -> usize {

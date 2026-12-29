@@ -105,6 +105,7 @@ typedef struct {
 #define WGNX_EVENT_RESOLVE 4u
 #define WGNX_EVENT_HANDSHAKE 5u  // value = peer index, text = its name: a handshake completed
 #define WGNX_EVENT_PEER_LOST 6u  // value = peer index, text = its name: no answer for 15 s; re-handshaking
+#define WGNX_EVENT_HOSTS 7u      // a looked-up # Host name changed: rewrite the hosts file (wgnx_engine_hosts)
 
 typedef struct {
     uint32_t kind;

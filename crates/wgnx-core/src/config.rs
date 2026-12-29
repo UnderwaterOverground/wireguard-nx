@@ -2,8 +2,10 @@
 //!
 //! The format is `wg(8)`'s with wg-quick's `[Interface]` extras: sections
 //! `[Interface]` and `[Peer]`, `Key = Value` lines, `#` comments. Keys the
-//! engine has no use for (`DNS`, `Table`, `PostUp`, ...) are accepted and
-//! ignored so a file that works with wg-quick works here too.
+//! engine has no use for (`Table`, `PostUp`, ...) are accepted and ignored
+//! so a file that works with wg-quick works here too. `DNS` servers are kept
+//! for looking up `# Host = name` lines (below); its search domains aren't
+//! used.
 //!
 //! Peers have no names in the format, so a comment inside a section names
 //! it: `# Name = gaming-pc` (also `# Name: x`, wg-easy's `### Client: x`,
@@ -13,7 +15,9 @@
 //! `# Host = gaming-pc 192.168.1.50`, anywhere in the file, names another
 //! address the tunnel reaches (a PC on the server's network) for the hosts
 //! file. A malformed one is logged and ignored, never an error: other tools'
-//! comments may start with "Host" too.
+//! comments may start with "Host" too. `# Host = nas.home.lan`, a DNS name
+//! with no address, is looked up through the `DNS =` servers over the tunnel
+//! instead (see [`crate::engine::dns`]).
 //!
 //! AmneziaWG's `[Interface]` keys (`Jc`, `Jmin`, `Jmax`, `S1`..`S4`,
 //! `H1`..`H4`, `I1`..`I5`, `HeaderProtectionKey`, `RandomTrailers`) are
@@ -41,6 +45,11 @@ pub struct WgConfig {
     pub peers: Vec<PeerConf>,
     /// From `# Host = name a.b.c.d` comments, in file order.
     pub hosts: Vec<(String, Ipv4Addr)>,
+    /// From `# Host = name` comments without an address: DNS names to look
+    /// up through [`Self::dns`], lowercase, in file order.
+    pub lookups: Vec<String>,
+    /// `DNS =` servers, in order (wg-quick's search domains left out).
+    pub dns: Vec<IpAddr>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,7 +125,7 @@ enum Section {
 }
 
 /// Keys wg-quick accepts in `[Interface]` that the engine ignores.
-const IGNORED_INTERFACE_KEYS: &[&str] = &["dns", "table", "preup", "postup", "predown", "postdown", "fwmark", "saveconfig"];
+const IGNORED_INTERFACE_KEYS: &[&str] = &["table", "preup", "postup", "predown", "postdown", "fwmark", "saveconfig"];
 /// AmneziaWG 3 settings that only change what their owner sends or when it
 /// handshakes; the peer needs nothing from them. Lowercase, then as spelled.
 const AWG_SENDER_KEYS: &[(&str, &str)] = &[
@@ -192,6 +201,7 @@ struct InterfaceBuilder {
     name: Option<String>,
     implied_name: Option<String>,
     awg: crate::awg::Params,
+    dns: Vec<IpAddr>,
     /// `I1`..`I5` by slot; the set ones go into `awg.signatures` in order.
     signatures: [Option<crate::awg::Signature>; 5],
 }
@@ -203,6 +213,7 @@ pub fn parse(text: &str) -> Result<WgConfig, ParseError> {
     let mut iface: Option<InterfaceBuilder> = None;
     let mut peers: Vec<PeerBuilder> = Vec::new();
     let mut hosts: Vec<(String, Ipv4Addr)> = Vec::new();
+    let mut lookups: Vec<String> = Vec::new();
 
     for (idx, raw) in text.lines().enumerate() {
         let line_no = idx + 1;
@@ -212,14 +223,20 @@ pub fn parse(text: &str) -> Result<WgConfig, ParseError> {
         }
         if let Some(comment) = line.strip_prefix('#') {
             match host_from_comment(comment) {
-                Some(Ok(host)) => {
-                    if !hosts.iter().any(|(n, _)| *n == host.0) {
-                        hosts.push(host);
+                Some(Ok(HostLine::Addr(name, ip))) => {
+                    if !hosts.iter().any(|(n, _)| *n == name) {
+                        hosts.push((name, ip));
+                    }
+                    continue;
+                }
+                Some(Ok(HostLine::Lookup(name))) => {
+                    if !lookups.contains(&name) {
+                        lookups.push(name);
                     }
                     continue;
                 }
                 Some(Err(())) => {
-                    log::warn!("conf line {line_no}: ignoring Host comment (expected \"# Host = name a.b.c.d\")");
+                    log::warn!("conf line {line_no}: ignoring Host comment (expected \"# Host = name a.b.c.d\", or a DNS name to look up)");
                     continue;
                 }
                 None => {}
@@ -261,6 +278,7 @@ pub fn parse(text: &str) -> Result<WgConfig, ParseError> {
                     name: None,
                     implied_name: None,
                     awg: Default::default(),
+                    dns: Vec::new(),
                     signatures: Default::default(),
                 });
                 section = Section::Interface;
@@ -299,6 +317,17 @@ pub fn parse(text: &str) -> Result<WgConfig, ParseError> {
                     }
                     "listenport" => {
                         b.listen_port = Some(value.parse().map_err(|_| err(line_no, format!("ListenPort: bad port {value:?}")))?)
+                    }
+                    "dns" => {
+                        // Addresses are servers; anything else is a search
+                        // domain, which isn't used.
+                        for item in list(value) {
+                            match item.parse::<IpAddr>() {
+                                Ok(ip) if !b.dns.contains(&ip) => b.dns.push(ip),
+                                Ok(_) => {}
+                                Err(_) => log::debug!("conf: DNS search domain {item:?} isn't used"),
+                            }
+                        }
                     }
                     "mtu" => {
                         let mtu: u16 = value.parse().map_err(|_| err(line_no, format!("MTU: bad value {value:?}")))?;
@@ -413,6 +442,8 @@ pub fn parse(text: &str) -> Result<WgConfig, ParseError> {
         },
         peers: out_peers,
         hosts,
+        lookups,
+        dns: iface.dns,
     })
 }
 
@@ -437,9 +468,18 @@ fn flag(value: &str) -> Option<bool> {
     }
 }
 
-/// A `Host = name a.b.c.d` (or `Host: ...`) comment: None if the comment
-/// isn't one, Err if it is but doesn't hold a name and an IPv4 address.
-fn host_from_comment(comment: &str) -> Option<Result<(String, Ipv4Addr), ()>> {
+/// What a `# Host` comment asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HostLine {
+    /// `Host = name a.b.c.d`: that name for that address.
+    Addr(String, Ipv4Addr),
+    /// `Host = nas.home.lan`: look the name up through the `DNS =` servers.
+    Lookup(String),
+}
+
+/// A `Host = name a.b.c.d` (or `Host: ...`) comment, or `Host = dns.name`
+/// alone: None if the comment isn't one, Err if it is but holds neither.
+fn host_from_comment(comment: &str) -> Option<Result<HostLine, ()>> {
     let text = comment.trim_start_matches('#').trim();
     if !text.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("host")) {
         return None;
@@ -453,6 +493,9 @@ fn host_from_comment(comment: &str) -> Option<Result<(String, Ipv4Addr), ()>> {
         (rest[..rest.len() - last.len()].trim(), ip)
     } else if let Ok(ip) = first.parse::<Ipv4Addr>() {
         (rest[first.len()..].trim(), ip)
+    } else if first.len() == rest.len() {
+        // One word and no address: a DNS name to look up.
+        return Some(dns_name(rest).map(HostLine::Lookup).ok_or(()));
     } else {
         return Some(Err(()));
     };
@@ -463,7 +506,31 @@ fn host_from_comment(comment: &str) -> Option<Result<(String, Ipv4Addr), ()>> {
     if name.is_empty() {
         return Some(Err(()));
     }
-    Some(Ok((name, ip)))
+    Some(Ok(HostLine::Addr(name, ip)))
+}
+
+/// A DNS name as a hosts file and a query can both carry it, lowercase:
+/// labels of 1..=63 letters, digits and inner dashes, 253 bytes at most, not
+/// an address. A trailing dot (fully qualified) is dropped.
+pub fn dns_name(s: &str) -> Option<String> {
+    let s = s.strip_suffix('.').unwrap_or(s);
+    if s.is_empty() || s.len() > 253 || s.parse::<IpAddr>().is_ok() {
+        return None;
+    }
+    for label in s.split('.') {
+        let b = label.as_bytes();
+        if b.is_empty() || b.len() > 63 || b[0] == b'-' || b[b.len() - 1] == b'-' {
+            return None;
+        }
+        if !b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-') {
+            return None;
+        }
+    }
+    // All digits and dots would read as an address somewhere.
+    if s.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+        return None;
+    }
+    Some(s.to_ascii_lowercase())
 }
 
 /// The name a comment line gives its section: (explicit, implied).
@@ -616,6 +683,22 @@ mod tests {
         assert_eq!(host_from_comment(" Host = 10.0.0.1 10.0.0.2"), Some(Err(())));
         assert_eq!(host_from_comment(" Host ="), None);
         assert_eq!(host_from_comment("é"), None);
+    }
+
+    #[test]
+    fn host_lines_without_an_address_are_lookups() {
+        let text = format!(
+            "[Interface]\nPrivateKey = {KEY_A}\nAddress = 10.0.0.2/32\nDNS = 10.0.0.1, home.lan, fd00::53, 10.0.0.1\n# Host = Jellyfin.Home.Lan.\n# Host = nas 10.0.0.9\n[Peer]\n# Host = jellyfin.home.lan\n# Host = bad_name\n# Host = 1.2.3\n# Host = two words\nPublicKey = {KEY_B}\nAllowedIPs = 10.0.0.0/24\n"
+        );
+        let c = parse(&text).unwrap();
+        assert_eq!(c.lookups, ["jellyfin.home.lan"]);
+        assert_eq!(c.hosts, [("nas".to_string(), "10.0.0.9".parse().unwrap())]);
+        assert_eq!(c.dns, ["10.0.0.1".parse::<IpAddr>().unwrap(), "fd00::53".parse().unwrap()]);
+        assert_eq!(host_from_comment(" Host = gaming-pc"), Some(Ok(HostLine::Lookup("gaming-pc".into()))));
+        assert_eq!(host_from_comment(" Host = -x.lan"), Some(Err(())));
+        assert_eq!(host_from_comment(" Host = a..b"), Some(Err(())));
+        assert_eq!(dns_name(&"a".repeat(64)), None);
+        assert_eq!(dns_name("x.y"), Some("x.y".into()));
     }
 
     #[test]

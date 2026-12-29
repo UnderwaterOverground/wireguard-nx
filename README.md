@@ -140,6 +140,12 @@ To name a peer, put `# Name = gaming-pc` under its `[Peer]` entry. If the PC is 
 # Host = gaming-pc 192.168.1.50
 ```
 
+If your server's DNS knows the PC's name, list the name alone instead, and wireguard-nx looks it up through the config's `DNS =` server:
+
+```ini
+# Host = gaming-pc.home.lan
+```
+
 Then add `gaming-pc` in Moonlight. wireguard-nx maps it to a stand-in address so Moonlight uses smaller packets. Names are written to Atmosphère's hosts file, so there needs to be one in `atmosphere/hosts` (most setups have one already). Artemis defaults to 35 Mbit/s at 1080p; lower that to 20.
 
 ## Multiple configs
@@ -156,7 +162,7 @@ AmneziaWG 3's other settings (`ContentPaddingAddition`, `RandomTrailers`, the ti
 
 - **Homebrew only.** Games and Nintendo services don't use the tunnel. Home-screen forwarders with title IDs starting `01` need an entry in `mitm_titles` ([instructions](docs/SETUP.md#home-screen-forwarders)).
 - One tunnel at a time. Server connections use IPv4; IPv6 *inside* the tunnel works.
-- Tunnel DNS isn't supported. `DNS =` is ignored; `# Name` and `# Host` entries work instead.
+- Tunnel DNS covers only the names you list. A `# Host = nas.home.lan` line is looked up through your config's `DNS =` server ([details](docs/SETUP.md#using-it)); other names are looked up on the Switch's current network as usual.
 - Devices on the Switch's current Wi-Fi network are reached directly, not through the tunnel.
 - Use **Stop** in the WireGuard overlay to stop it without rebooting (close homebrew first). Disabling it in Sysmodules requires a restart.
 - Tested on one Mariko Switch so far. Reports from other models are welcome.

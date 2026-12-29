@@ -1002,7 +1002,7 @@ fn tcp_buffers(sock: &tcp::Socket) -> usize {
 }
 
 /// IPv4/IPv6 + UDP framing for the overlay's own UDP sockets.
-mod udp {
+pub(crate) mod udp {
     use alloc::vec::Vec;
     use core::net::{IpAddr, SocketAddr};
     use core::ops::Range;
