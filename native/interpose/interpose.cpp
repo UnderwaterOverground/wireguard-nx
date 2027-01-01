@@ -104,6 +104,7 @@ public:
             case wgnx::Err::Pipe: return EPIPE;
             case wgnx::Err::AfNoSupport: return EAFNOSUPPORT;
             case wgnx::Err::NoBufs: return ENOBUFS;
+            case wgnx::Err::Already: return EALREADY;
         }
         return EINVAL;
     }
